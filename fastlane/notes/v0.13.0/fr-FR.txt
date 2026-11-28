@@ -1,0 +1,2 @@
+• Vos morceaux AAC et M4A sont maintenant acceptés, en plus du MP3, de l'Ogg, du FLAC et du WAV. Le titre et l'artiste sont lus dans le fichier.
+• Les morceaux joués en multijoueur dans ces formats sont lus par tous les joueurs.

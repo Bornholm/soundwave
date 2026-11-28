@@ -1,0 +1,2 @@
+• Your AAC and M4A songs now work, alongside MP3, Ogg, FLAC and WAV. The title and artist are read from the file.
+• Songs in these formats played in multiplayer are heard by every player.

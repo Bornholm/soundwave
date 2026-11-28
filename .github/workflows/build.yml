@@ -157,6 +157,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Un tag sans notes de version échoue ici, avant la compilation.
+      - name: Vérifier les notes de version
+        if: github.ref_type == 'tag'
+        run: tools/release-notes.sh "$GITHUB_REF_NAME" check
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -242,6 +247,8 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -256,10 +263,12 @@ jobs:
           mv artifacts/soundwave-windows-x86_64/soundwave-windows-x86_64.zip "soundwave-$TAG-windows-x86_64.zip"
           mv artifacts/soundwave-android/soundwave.apk "soundwave-$TAG-android.apk"
           sha256sum "soundwave-$TAG-linux-x86_64.tar.gz" "soundwave-$TAG-windows-x86_64.zip" "soundwave-$TAG-android.apk" > SHA256SUMS
+          tools/release-notes.sh "$TAG" github > "$RUNNER_TEMP/notes.md"
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" soundwave-* SHA256SUMS --clobber
+            gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
           else
-            gh release create "$TAG" soundwave-* SHA256SUMS --title "$TAG" --generate-notes --verify-tag
+            gh release create "$TAG" soundwave-* SHA256SUMS --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag
           fi
 
   # Sur un tag v*, envoie le bundle sur la piste de test fermé du Play Store
@@ -269,6 +278,12 @@ jobs:
     needs: [linux, windows, android]
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v4
+
+      # Les nouveautés de la version, en français et en anglais.
+      - name: Préparer les notes de version
+        run: tools/release-notes.sh "$GITHUB_REF_NAME" play whatsnew
+
       - name: Vérifier l'accès au Play Store
         id: access
         env:
@@ -296,3 +311,4 @@ jobs:
           releaseName: ${{ github.ref_name }}
           tracks: alpha
           status: completed
+          whatsNewDirectory: whatsnew

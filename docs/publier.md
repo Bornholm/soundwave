@@ -56,6 +56,14 @@ gh secret set PLAY_SERVICE_ACCOUNT_JSON < cle.json
 
 Sans ce secret, le job s'arrête sans erreur et le bundle reste à envoyer à la main. L'application doit déjà exister dans la Play Console, avec un premier bundle envoyé à la main : l'API ne sait pas créer une fiche.
 
+### Notes de version
+
+Chaque tag a ses notes, à écrire avant de le poser, dans `fastlane/notes/<tag>/fr-FR.txt` et `fastlane/notes/<tag>/en-US.txt` : ce qui change pour le joueur, 500 caractères au plus par langue. La CI les publie à deux endroits, dans les nouveautés du Play Store et dans le texte de la release GitHub, le français puis l'anglais. Un tag sans notes, ou avec une note trop longue, fait échouer la CI avant la compilation. Pour vérifier en local :
+
+```sh
+tools/release-notes.sh v0.13.0 check
+```
+
 ### Signature
 
 Avec la signature d'application de Google Play, Google signe lui-même ce que les joueurs installent. Le keystore décrit plus haut devient la clé d'import : il prouve seulement que le bundle vient de nous. Conséquence : un APK pris dans une release GitHub et le jeu installé depuis le Play Store n'ont pas la même signature, et Android refuse de remplacer l'un par l'autre. Il faut désinstaller pour passer de l'un à l'autre.
