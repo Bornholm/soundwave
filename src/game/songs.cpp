@@ -335,6 +335,14 @@ void install(const music::Partition& partition, const char* name, float seconds)
     // Thèmes livrés par famille, rangés en ville, canyon, station.
     static const int kThemes[3][3] = {{0, 1, 2}, {3, 5, 4}, {8, 6, 7}};
     theme = kThemes[family][place];
+    // Deux décors réservés aux morceaux du joueur, pour un son qui ne cogne
+    // pas : l'océan prend la place du canyon, la forêt de cristal celle de
+    // la ville, un morceau sur deux. Le tirage tient au morceau.
+    const uint32_t pick = static_cast<uint32_t>(partition.duration * 100.0f) * 2654435761u + static_cast<uint32_t>(partition.beats.size());
+    if (family != Steel && (pick >> 7) % 2 == 0) {
+        if (place == Canyon) theme = 9;
+        else if (place == City) theme = 10;
+    }
     serial++;
 }
 

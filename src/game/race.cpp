@@ -87,7 +87,7 @@ void Race::init(const RaceConfig& cfg, int local) {
     // Celle du morceau du joueur est déjà en place, posée par la bibliothèque.
     const bool custom = cfg.track == sim::kCustomTrack;
     if (!custom && !keepSong) sim::setSong(cfg.track, Music::partition(cfg.track));
-    theme = custom ? customTheme() : cfg.track;
+    theme = forcedTheme >= 0 ? forcedTheme : custom ? customTheme() : cfg.track;
     songSerial = custom ? 100 + customSerial() : cfg.track;
     start(cfg, local);
     // Météo : une variante du thème, toujours la même pour un même morceau.
@@ -541,7 +541,10 @@ void Race::fill(const gfx::FontAtlas& fonts, glm::vec2 screen, gfx::FrameParams&
             return static_cast<float>(h & 0xFFFFu) / 65535.0f;
         };
         // En décor allégé : deux bandes au lieu de trois, vingt objets au lieu de quarante.
-        const int count = look.scenery == gfx::Scenery::Canyon ? (lightDecor ? 8 : 12) : (lightDecor ? 20 : 40);
+        // Les créatures du canyon survolent aussi l'océan, les drones de la
+        // station dérivent aussi entre les cristaux.
+        const bool creatures = look.scenery == gfx::Scenery::Canyon || look.scenery == gfx::Scenery::Ocean;
+        const int count = creatures ? (lightDecor ? 8 : 12) : (lightDecor ? 20 : 40);
         for (int i = 0; i < count && out.flyerCount < gfx::kMaxFlyers; i++) {
             gfx::FlyerDraw& draw = out.flyers[out.flyerCount];
             float lateral, height, speed, size, flap = 1.0f, spin = 0.0f;
@@ -557,7 +560,7 @@ void Race::fill(const gfx::FontAtlas& fonts, glm::vec2 screen, gfx::FrameParams&
                 size = 3.2f + 2.4f * hash(i, 4);
                 draw.trim = glm::vec4(lane % 2 ? look.neonB : look.neonA, 8.0f);
                 draw.light = glm::vec4(lane % 2 ? glm::vec3(1.0f, 0.9f, 0.7f) : glm::vec3(1.0f, 0.15f, 0.1f), 9.0f);
-            } else if (look.scenery == gfx::Scenery::Canyon) {
+            } else if (creatures) {
                 // Créatures : trois bandes de quatre, en chevron, lentes, qui
                 // ondulent et battent des ailes. Les bandes sont réparties le
                 // long de la fenêtre pour qu'on en croise une de temps en temps.

@@ -71,6 +71,7 @@ struct Race : sim::Session {
     float beatKick = 0.0f; // secousse de la caméra sur le temps, selon la hargne du morceau
     float bands[8] = {}; // niveaux de la musique, lissés pour l'affichage
     bool keepSong = false; // le morceau vient de l'hôte : ne pas le réanalyser
+    int forcedTheme = -1;  // thème imposé, pour les captures ; -1 pour celui du morceau
     int theme = 0;      // décor de la piste
     Weather weather;    // particules, éclairs et aurore de la course
     std::vector<float> downbeatTimes; // premiers temps de mesure, pour les éclairs

@@ -4,8 +4,12 @@
 
 namespace gfx {
 
-enum class SkyStyle { Ring = 0, Sun = 1, Planet = 2, Forge = 3, Abyss = 4 };
-enum class Scenery { City = 0, Canyon = 1, Station = 2 };
+enum class SkyStyle { Ring = 0, Sun = 1, Planet = 2, Forge = 3, Abyss = 4, Ocean = 5, Frost = 6 };
+enum class Scenery { City = 0, Canyon = 1, Station = 2, Ocean = 3, Crystals = 4 };
+
+// Thèmes : neuf pour les morceaux livrés, puis deux qui ne servent qu'aux
+// morceaux du joueur.
+constexpr int kThemeCount = 11;
 
 // Identité visuelle d'un circuit : couleurs des néons, ciel, brume et décor.
 struct Theme {
@@ -21,7 +25,8 @@ struct Theme {
 
 inline const Theme& themeFor(int track) {
     // Un thème par morceau livré : trois par coupe, dans l'ordre des coupes.
-    static const Theme themes[9] = {
+    // Les suivants ne servent qu'aux morceaux du joueur.
+    static const Theme themes[kThemeCount] = {
         // Néon City : nuit violette, cyan et magenta.
         {{0.05f, 0.75f, 1.0f}, {1.0f, 0.08f, 0.75f}, {1.0f, 0.85f, 0.35f},
          {0.003f, 0.004f, 0.018f}, {0.022f, 0.008f, 0.060f}, {0.150f, 0.030f, 0.230f},
@@ -60,8 +65,18 @@ inline const Theme& themeFor(int track) {
         {{0.55f, 1.0f, 0.05f}, {1.0f, 0.15f, 0.20f}, {0.90f, 1.0f, 0.60f},
          {0.000f, 0.004f, 0.002f}, {0.004f, 0.020f, 0.010f}, {0.040f, 0.140f, 0.030f},
          {0.010f, 0.035f, 0.012f}, 0.0015f, SkyStyle::Abyss, Scenery::City},
+
+        // Morceaux du joueur. Océan de nuit : mer sombre sous la lune, récifs,
+        // turquoise et corail.
+        {{0.10f, 0.95f, 0.85f}, {1.0f, 0.35f, 0.45f}, {1.0f, 0.95f, 0.80f},
+         {0.002f, 0.004f, 0.016f}, {0.008f, 0.018f, 0.050f}, {0.050f, 0.090f, 0.190f},
+         {0.016f, 0.032f, 0.070f}, 0.0009f, SkyStyle::Ocean, Scenery::Ocean},
+        // Forêt de cristal : cristaux géants sous un ciel glacé, bleu de glace et violet.
+        {{0.55f, 0.85f, 1.0f}, {0.75f, 0.30f, 1.0f}, {1.0f, 1.0f, 1.0f},
+         {0.004f, 0.004f, 0.022f}, {0.018f, 0.026f, 0.070f}, {0.090f, 0.130f, 0.270f},
+         {0.020f, 0.026f, 0.065f}, 0.0007f, SkyStyle::Frost, Scenery::Crystals},
     };
-    return themes[track < 0 || track > 8 ? 0 : track];
+    return themes[track < 0 || track >= kThemeCount ? 0 : track];
 }
 
 } // namespace gfx

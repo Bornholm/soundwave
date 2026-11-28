@@ -88,6 +88,7 @@ struct Options {
     bool race = false;   // démarre directement en course, sans menu
     std::string screen;  // mode sans fenêtre : écran de menu à capturer
     int ship = -1; // -1 : le vaisseau gardé dans les réglages
+    int theme = -1; // thème imposé à la course, pour les captures
     int hostAuto = 0;    // essais réseau sans interface, voir App
     bool joinAuto = false;
     bool realtime = false; // mode sans fenêtre : cadence réelle, nécessaire au réseau
@@ -140,6 +141,7 @@ Options parseOptions(int argc, char** argv) {
         else if (!std::strcmp(a, "--no-adaptive")) o.adaptive = false;
         else if (!std::strcmp(a, "--track")) o.track = std::atoi(value());
         else if (!std::strcmp(a, "--ship")) o.ship = std::atoi(value());
+        else if (!std::strcmp(a, "--theme")) o.theme = std::atoi(value());
         else if (!std::strcmp(a, "--race")) o.race = true;
         else if (!std::strcmp(a, "--host-auto")) o.hostAuto = std::atoi(value());
         else if (!std::strcmp(a, "--join-auto")) o.joinAuto = true;
@@ -269,6 +271,7 @@ int runHeadless(const Options& opt) {
     std::vector<float> wavSamples;
     game::App app;
     app.ship = std::min(opt.ship, sim::kShipCount - 1);
+    app.race.forcedTheme = std::min(opt.theme, gfx::kThemeCount - 1);
     if (!opt.wav.empty() && opt.music && wavMusic.init()) app.music = &wavMusic;
     app.deferLoads = opt.loading;
     app.init(opt.track);
@@ -494,6 +497,7 @@ int runWindowed(const Options& opt) {
         if (opt.music) app.music = &audio.music;
     }
     app.ship = std::min(opt.ship, sim::kShipCount - 1);
+    app.race.forcedTheme = std::min(opt.theme, gfx::kThemeCount - 1);
     app.window = window;
     // En fenêtre, les chargements passent derrière un écran de chargement.
     app.deferLoads = opt.song.empty() && opt.importSong.empty() && !opt.race && !opt.autopilot;

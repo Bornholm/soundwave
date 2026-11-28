@@ -42,6 +42,7 @@ ParticleLook lookOf(Particles p) {
     case Particles::Sparks: return {{0.5f, -22.0f, 0.0f}, 90.0f, {1.10f, 0.88f, 0.38f}, 0.045f, 700, 1.0f / 70.0f};
     case Particles::Snow: return {{0.4f, -1.5f, 0.3f}, 100.0f, {0.24f, 0.45f, 0.36f}, 0.14f, 1600, 1.0f / 500.0f};
     case Particles::Bubbles: return {{0.0f, 6.0f, 0.0f}, 100.0f, {0.35f, 0.55f, 0.62f}, 0.20f, 900, 1.0f / 500.0f};
+    case Particles::Flakes: return {{0.8f, -4.0f, 0.4f}, 100.0f, {0.40f, 0.48f, 0.65f}, 0.13f, 1600, 1.0f / 400.0f};
     default: return {{0.0f, 0.0f, 0.0f}, 100.0f, {0.0f, 0.0f, 0.0f}, 0.0f, 0, 0.0f};
     }
 }
@@ -50,7 +51,7 @@ ParticleLook lookOf(Particles p) {
 
 WeatherStyle weatherFor(int theme, uint32_t seed) {
     // Deux variantes par thème, dans l'ordre des thèmes livrés.
-    static const WeatherStyle kStyles[9][2] = {
+    static const WeatherStyle kStyles[gfx::kThemeCount][2] = {
         {{Particles::Rain, true, 0.0f}, {Particles::None, false, 1.0f}},       // Néon City : orage, ou aurore
         {{Particles::Dust, false, 0.0f}, {Particles::Dust, true, 0.0f}},       // Canyon Solaire : vent de sable, orage sec
         {{Particles::Stars, false, 0.45f}, {Particles::Stars, false, 0.0f}},    // Station : poussière d'étoiles
@@ -60,8 +61,10 @@ WeatherStyle weatherFor(int theme, uint32_t seed) {
         {{Particles::Snow, false, 0.0f}, {Particles::Bubbles, false, 0.0f}},   // La Fosse : neige marine, ou bulles
         {{Particles::Bubbles, false, 0.8f}, {Particles::Snow, false, 0.8f}},   // Méduses : sous une aurore
         {{Particles::Snow, false, 0.0f}, {Particles::Bubbles, false, 0.0f}},   // Léviathan
+        {{Particles::Rain, true, 0.0f}, {Particles::None, false, 0.7f}},       // Océan de nuit : grain, ou aurore
+        {{Particles::Flakes, false, 0.0f}, {Particles::Stars, false, 0.0f}},   // Forêt de cristal : neige, ou poussière
     };
-    const int t = std::clamp(theme, 0, 8);
+    const int t = std::clamp(theme, 0, gfx::kThemeCount - 1);
     return kStyles[t][mix(seed * 2654435761u + 17u) & 1u];
 }
 

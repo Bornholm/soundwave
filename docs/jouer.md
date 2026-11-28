@@ -9,7 +9,7 @@ Chaque piste est générée à partir d'un morceau de musique. La course va de s
 - **Hargne.** Un morceau saturé et dense, du metal par exemple, donne une piste plus rapide, des virages deux fois plus fréquents, des boîtes à bonus plus nombreuses, et une caméra qui encaisse chaque temps. Deux barrières ne se suivent jamais à moins de deux secondes. Une barrière ne suit jamais une boîte à bonus : après une boîte, son couloir reste libre une seconde et demie.
 - **Décor.** Les bâtiments s'étirent avec les bandes de fréquences du morceau, comme un égaliseur, et les néons battent sur les temps.
 - **Décor vivant.** Des véhicules circulent au-dessus de la ville sur trois altitudes, quelques bandes de créatures ailées traversent le canyon, des drones dérivent autour de la station.
-- **Météo.** Chaque thème a deux variantes, et le morceau choisit l'une d'elles : pluie d'orage ou aurore sur Néon City, vent de sable sur le canyon, poussière d'étoiles sur la station, cendres, braises ou étincelles dans la coupe Acier, neige marine ou bulles dans la coupe Abysse. Les particules s'avivent avec l'énergie du morceau. Les orages lancent un éclair sur chaque grand moment, et parfois sur un premier temps de mesure quand le morceau est fort.
+- **Météo.** Chaque thème a deux variantes, et le morceau choisit l'une d'elles : pluie d'orage ou aurore sur Néon City, vent de sable sur le canyon, poussière d'étoiles sur la station, cendres, braises ou étincelles dans la coupe Acier, neige marine ou bulles dans la coupe Abysse, grain ou aurore sur l'océan de nuit, neige ou poussière dans la forêt de cristal. Les particules s'avivent avec l'énergie du morceau. Les orages lancent un éclair sur chaque grand moment, et parfois sur un premier temps de mesure quand le morceau est fort.
 
 ## Courir sur ses propres morceaux
 
@@ -20,7 +20,7 @@ Dans **Solo**, la ligne MORCEAU ouvre la liste des morceaux : à gauche les morc
 - **Derniers joués.** Le fichier ouvert est copié dans le dossier du jeu, qui garde les cinq derniers morceaux joués. Sur Linux, c'est `~/.local/share/soundwave/soundwave/songs`.
 - **Nom affiché.** Le titre et l'artiste lus dans les étiquettes du fichier, ou le nom du fichier s'il n'en a pas.
 - **Écoute.** Dans les réglages de partie, le morceau sélectionné se joue derrière le menu.
-- **Décor.** Il dépend du morceau, parmi les neuf thèmes des morceaux livrés. Les couleurs suivent le caractère du son : celles de la coupe Acier pour un son qui cogne, de la coupe Abysse pour un son sombre ou retenu, de la coupe Néon sinon. Le lieu suit le tempo : le canyon sous 114 BPM, la ville jusqu'à 136, la station au-delà.
+- **Décor.** Il dépend du morceau, parmi les neuf thèmes des morceaux livrés. Les couleurs suivent le caractère du son : celles de la coupe Acier pour un son qui cogne, de la coupe Abysse pour un son sombre ou retenu, de la coupe Néon sinon. Le lieu suit le tempo : le canyon sous 114 BPM, la ville jusqu'à 136, la station au-delà. Pour un son qui ne cogne pas, un morceau sur deux prend un décor réservé aux morceaux du joueur : l'océan de nuit, une mer sombre sous la lune semée de récifs, à la place du canyon, et la forêt de cristal, des cristaux géants qui luisent avec les graves sous un ciel glacé, à la place de la ville.
 - **Sans tempo net.** Si le jeu ne trouve pas de pulsation régulière, il cale la piste sur une grille fixe et sur l'intensité du morceau, et l'indique sous le titre.
 
 

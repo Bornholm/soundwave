@@ -8,7 +8,7 @@
 namespace game {
 
 // Particules qui remplissent l'air autour du vaisseau.
-enum class Particles : uint8_t { None, Rain, Dust, Stars, Ash, Embers, Sparks, Snow, Bubbles };
+enum class Particles : uint8_t { None, Rain, Dust, Stars, Ash, Embers, Sparks, Snow, Bubbles, Flakes };
 
 // Météo d'une course : ses particules, ses éclairs et son aurore. Chaque
 // thème a deux variantes, et le morceau choisit l'une d'elles.

@@ -15,6 +15,24 @@ float skyNoise(float x) {
     return mix(hash11(i), hash11(i + 1.0), f);
 }
 
+// Mer de nuit : d est la direction de la caméra vers le point, sea sa
+// position sur l'eau, en mètres. Partagée par le ciel et le plan d'eau du
+// décor, pour que l'un prolonge l'autre.
+vec3 oceanWater(vec3 d, vec2 sea) {
+    float t = g.camPos.w;
+    vec3 moonDir = normalize(vec3(-0.35, 0.20, -1.0));
+    vec2 q = sea * 0.045;
+    float waves = sin(q.x * 1.7 + t * 1.1 + sin(q.y * 0.9 + t * 0.4) * 2.0) *
+                  sin(q.y * 2.3 - t * 0.8 + sin(q.x * 1.3 - t * 0.5) * 1.6);
+    float azimuth = atan(d.x, -d.z), moonAz = atan(moonDir.x, -moonDir.z);
+    float down = max(-d.y, 0.0);
+    float path = exp(-abs(azimuth - moonAz) * 9.0 / (0.25 + 4.0 * down));
+    float glint = pow(max(waves, 0.0), 6.0);
+    float far = exp(-down * 14.0); // vers l'horizon, l'eau s'éclaircit
+    vec3 water = mix(vec3(0.002, 0.006, 0.016), g.skyHaze.rgb * 0.55, far);
+    return water + vec3(0.95, 0.92, 0.85) * glint * path * 1.6 + CYAN * glint * 0.05 * (0.4 + g.bandsLow.x);
+}
+
 vec3 skyColor(vec3 d) {
     vec3 zenith = g.skyZenith.rgb;
     vec3 mid = g.skyMid.rgb;
@@ -48,6 +66,23 @@ vec3 skyColor(vec3 d) {
         c = mix(c, sunColor * 2.4, disc);
         c += sunColor * 0.22 * exp(-max(ang - radius, 0.0) * 7.0) * smoothstep(-0.05, 0.1, d.y);
         c += vec3(1.0, 0.9, 0.8) * skyStars(d, 0.006) * smoothstep(0.35, 0.8, d.y) * 0.35;
+    } else if (style > 5.5) {
+        // Ciel glacé : étoiles fines, halo pâle sur l'horizon, et une aurore
+        // permanente qui s'ajoute plus bas.
+        c += vec3(0.75, 0.85, 1.0) * skyStars(d, 0.014) * smoothstep(0.1, 0.6, d.y) * 0.6;
+        c += mix(CYAN, vec3(1.0), 0.5) * 0.05 * exp(-abs(d.y) * 18.0);
+    } else if (style > 4.5) {
+        // Océan de nuit : une lune basse, et sous l'horizon une mer sombre
+        // dont les vagues scintillent, plus fort dans le sillage de la lune.
+        vec3 moonDir = normalize(vec3(-0.35, 0.20, -1.0));
+        float ang = acos(clamp(dot(d, moonDir), -1.0, 1.0));
+        vec3 moon = vec3(0.95, 0.92, 0.85);
+        c += vec3(0.8, 0.9, 1.0) * skyStars(d, 0.012) * smoothstep(0.08, 0.5, d.y) * 0.55;
+        c = mix(c, moon * 1.8, smoothstep(0.055, 0.050, ang) * step(0.0, d.y));
+        c += moon * 0.10 * exp(-ang * 9.0) * step(0.0, d.y);
+        // Sous l'horizon, la mer, vue comme un plan 150 m sous la caméra :
+        // elle défile avec elle. Elle remplace l'assombrissement général.
+        if (d.y < 0.0) c = oceanWater(d, g.camPos.xz + d.xz / max(-d.y, 0.015) * 150.0);
     } else if (style > 3.5) {
         // Fonds marins : la surface miroite au zénith, des rais de lumière
         // descendent, du plancton dérive. Le tout respire avec les graves.
@@ -108,7 +143,8 @@ vec3 skyColor(vec3 d) {
 
     // Aurore : des rideaux de lumière aux couleurs du circuit, qui ondulent
     // et s'avivent avec les aigus.
-    if (g.skyFx.x > 0.0 && d.y > 0.0) {
+    float auroraForce = max(g.skyFx.x, style > 5.5 ? 0.9 : 0.0);
+    if (auroraForce > 0.0 && d.y > 0.0) {
         float t = g.camPos.w;
         float azimuth = atan(d.x, -d.z);
         float crest = 0.30 + 0.10 * sin(azimuth * 2.3 + t * 0.06) + 0.05 * sin(azimuth * 5.1 - t * 0.09);
@@ -116,7 +152,7 @@ vec3 skyColor(vec3 d) {
         float folds = 0.45 + 0.55 * skyNoise(azimuth * 18.0 + skyNoise(azimuth * 3.0 + t * 0.05) * 4.0 + t * 0.12);
         float patches = smoothstep(0.25, 0.75, skyNoise(azimuth * 2.0 - t * 0.03 + 3.0));
         vec3 tint = mix(CYAN, MAGENTA, smoothstep(crest, crest + 0.22, d.y));
-        c += tint * curtain * folds * patches * g.skyFx.x * (0.55 + 0.7 * g.bandsHigh.x) * 0.6;
+        c += tint * curtain * folds * patches * auroraForce * (0.55 + 0.7 * g.bandsHigh.x) * 0.6;
     }
 
     // Éclair : le ciel s'illumine et un trait brisé tombe vers l'horizon.

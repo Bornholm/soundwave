@@ -46,6 +46,12 @@ Le mode sans fenêtre avance la course d'un pas fixe, donc deux exécutions prod
 ffmpeg -framerate 60 -i out/frames/f_%04d.png -c:v libx264 -pix_fmt yuv420p out/course.mp4
 ```
 
+`--theme N` impose le thème de la course, de 0 à 10, quel que soit le morceau. C'est le moyen de filmer les thèmes 9 et 10, l'océan de nuit et la forêt de cristal, qui ne servent qu'aux morceaux du joueur :
+
+```sh
+./build/soundwave --headless --race --autopilot --track 1 --theme 9 --time 25 --frames 3 --out out/ocean.png
+```
+
 ## Validation Vulkan
 
 `tools/run.sh` lance le jeu avec les couches de validation. Si le système ne les fournit pas, le script utilise celles extraites dans `.cache/vk-layers/usr`, par exemple depuis le paquet `vulkan-validation-layers` de la distribution.

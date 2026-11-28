@@ -15,6 +15,26 @@ layout(location = 0) out vec4 outColor;
 void main() {
     if (dot(g.mirrorClip.xyz, worldPos) + g.mirrorClip.w < 0.0) discard;
     vec3 c;
+    if (kind >= 3000.0) {
+        // Plan d'eau de l'océan : la même mer que sous l'horizon du ciel.
+        vec3 d = normalize(worldPos - g.camPos.xyz);
+        outColor = vec4(safe(applyFog(oceanWater(d, worldPos.xz), worldPos)) * g.mirrorFade.x, 1.0);
+        return;
+    }
+    if (kind >= 2000.0) {
+        // Cristal : facettes sombres, arêtes et pointe lumineuses qui battent
+        // avec les graves. uv.x en travers de la face, uv.y de la base à la pointe.
+        vec3 n = normalize(normal);
+        vec3 v = normalize(g.camPos.xyz - worldPos);
+        float facet = 0.35 + 0.65 * abs(dot(n, normalize(vec3(0.3, 0.8, 0.5))));
+        float rim = pow(clamp(1.0 - abs(dot(n, v)), 0.0, 1.0), 3.0);
+        float edge = smoothstep(0.86, 1.0, abs(uv.x * 2.0 - 1.0)) * step(uv.y, 0.78);
+        float pulse = 0.55 + 0.9 * g.bandsLow.y;
+        float shine = smoothstep(0.35, 1.0, uv.y);
+        c = color.rgb * (0.025 * facet + 0.12 * rim + 1.8 * edge * pulse + 0.6 * shine * shine * shine * pulse);
+        outColor = vec4(safe(applyFog(c, worldPos)) * g.mirrorFade.x, 1.0);
+        return;
+    }
     if (kind >= 1000.0) {
         // Roche : aplats sombres éclairés par le soleil, strates incandescentes.
         vec3 n = normalize(normal);

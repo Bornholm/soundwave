@@ -421,9 +421,43 @@ MeshData buildScenery(const sim::Track& track, const Theme& theme) {
                     {{0.0f, tallness}, {1.0f, tallness}, {1.0f, tallness}});
     };
 
+    // Cristal : prisme à six pans terminé en pointe, incliné selon axis. Le
+    // shader le fait luire sur ses arêtes et vers sa pointe.
+    auto crystal = [&](glm::vec3 base, float radius, float height, glm::vec3 axis, const glm::vec3& tint, float seed) {
+        axis = glm::normalize(axis);
+        const glm::vec3 u = glm::normalize(glm::cross(axis, std::abs(axis.y) < 0.9f ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(1.0f, 0.0f, 0.0f)));
+        const glm::vec3 w = glm::cross(axis, u);
+        const int sides = 6;
+        const float body = 0.78f;
+        const float turn = rng.range(0.0f, 6.28f);
+        const glm::vec3 tip = base + axis * height;
+        const glm::vec3 center = base + axis * (height * 0.5f);
+        const glm::vec4 color{tint, height};
+        for (int k = 0; k < sides; k++) {
+            const float a0 = turn + 6.2831853f * static_cast<float>(k) / sides;
+            const float a1 = turn + 6.2831853f * static_cast<float>(k + 1) / sides;
+            const glm::vec3 b0 = base + (u * std::cos(a0) + w * std::sin(a0)) * radius;
+            const glm::vec3 b1 = base + (u * std::cos(a1) + w * std::sin(a1)) * radius;
+            const glm::vec3 m0 = b0 + axis * (height * body), m1 = b1 + axis * (height * body);
+            addFace(mesh, {b0, b1, m1, m0}, 2000.0f + seed, color, center, {{0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, body}, {0.0f, body}});
+            addFace(mesh, {m0, m1, tip}, 2000.0f + seed, color, center, {{0.0f, body}, {1.0f, body}, {0.5f, 1.0f}});
+        }
+    };
+
+    // Océan : un plan d'eau sous la piste, que le shader fait onduler et
+    // scintiller comme la mer du ciel.
+    if (theme.scenery == Scenery::Ocean) {
+        const float y = baseY + 20.0f, pad = margin + 1500.0f;
+        addFace(mesh, {{lo.x - pad, y, lo.z - pad}, {hi.x + pad, y, lo.z - pad}, {hi.x + pad, y, hi.z + pad}, {lo.x - pad, y, hi.z + pad}},
+                3000.0f, glm::vec4(theme.skyHaze, 0.0f), glm::vec3(trackCenter.x, y - 100.0f, trackCenter.z));
+    }
+
     // Densité constante le long de la piste, quelle que soit sa longueur.
-    const float perKm = theme.scenery == Scenery::Canyon ? 120.0f
-                        : (theme.scenery == Scenery::Station ? 65.0f : 140.0f);
+    const float perKm = theme.scenery == Scenery::Canyon     ? 120.0f
+                        : theme.scenery == Scenery::Station  ? 65.0f
+                        : theme.scenery == Scenery::Ocean    ? 55.0f
+                        : theme.scenery == Scenery::Crystals ? 50.0f
+                                                             : 140.0f;
     const int wanted = static_cast<int>(perKm * track.length / 1000.0f);
     int placed = 0;
     for (int attempt = 0; attempt < wanted * 40 && placed < wanted; attempt++) {
@@ -434,7 +468,31 @@ MeshData buildScenery(const sim::Track& track, const Theme& theme) {
         float nearest = nearestTrack(x, z, trackY);
         float seed = rng.range(0.0f, 100.0f);
 
-        if (theme.scenery == Scenery::Canyon) {
+        if (theme.scenery == Scenery::Ocean) {
+            // Récifs : des rochers qui affleurent, plus quelques aiguilles.
+            float radius = rng.range(18.0f, 60.0f);
+            if (nearest < 80.0f + radius || nearest > 1800.0f) continue;
+            const bool needle = rng.next() < 0.25f;
+            float rise = needle ? rng.range(110.0f, 260.0f) : rng.range(35.0f, 110.0f);
+            rise *= std::clamp(nearest / 500.0f, 0.4f, 1.0f);
+            spire(x, z, radius * (needle ? 0.8f : 1.5f), baseY + 20.0f + rise, seed, !needle);
+        } else if (theme.scenery == Scenery::Crystals) {
+            // Grappes de cristaux géants, penchés vers l'extérieur.
+            const float spread = rng.range(20.0f, 55.0f);
+            if (nearest < 140.0f + spread * 1.5f || nearest > 1800.0f) continue;
+            const int count = 3 + static_cast<int>(rng.next() * 4.0f);
+            const float scale = std::clamp(nearest / 600.0f, 0.4f, 1.0f) * rng.range(0.6f, 1.2f);
+            const float rise = trackY - baseY;
+            for (int c = 0; c < count; c++) {
+                const float a = rng.range(0.0f, 6.28f), r = c == 0 ? 0.0f : spread * rng.range(0.4f, 1.0f);
+                const glm::vec3 base{x + std::cos(a) * r, baseY, z + std::sin(a) * r};
+                const float lean = c == 0 ? rng.range(0.0f, 0.15f) : rng.range(0.15f, 0.5f);
+                const glm::vec3 axis{std::cos(a) * lean, 1.0f, std::sin(a) * lean};
+                const float height = (rise + rng.range(40.0f, 260.0f)) * scale * (c == 0 ? 1.0f : rng.range(0.45f, 0.8f));
+                const glm::vec3 tint = rng.next() < 0.6f ? kCyan : kMagenta;
+                crystal(base, rng.range(10.0f, 24.0f) * (c == 0 ? 1.3f : 1.0f), std::max(height, 60.0f), axis, tint, seed);
+            }
+        } else if (theme.scenery == Scenery::Canyon) {
             // Des pitons serrés le long de la piste : on roule dans un défilé.
             float radius = rng.range(22.0f, 70.0f);
             if (nearest < 55.0f + radius || nearest > 1700.0f) continue;
