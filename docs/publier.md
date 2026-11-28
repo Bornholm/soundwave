@@ -28,7 +28,7 @@ Garder une copie du keystore hors du dépôt : une clé perdue ne se régénère
 
 ## Play Store
 
-Sur un tag `v*`, la CI produit aussi un bundle `soundwave.aab`, à télécharger dans l'artefact `soundwave-android-bundle` de l'exécution. C'est ce fichier qu'on envoie dans la Play Console. En local :
+Sur un tag `v*`, la CI produit aussi un bundle `soundwave.aab`, à télécharger dans l'artefact `soundwave-android-bundle` de l'exécution. C'est ce fichier que reçoit le Play Store, envoyé par la CI (voir plus bas) ou à la main dans la Play Console. En local :
 
 ```sh
 cd android
@@ -38,6 +38,23 @@ gradle bundleRelease
 Le bundle sort dans `app/build/outputs/bundle/release/app-release.aab`.
 
 La Play Console refuse un bundle dont le numéro de version (`versionCode`) a déjà servi. La CI prend le numéro de l'exécution, qui ne fait que monter. En local, le fixer avec `SOUNDWAVE_VERSION_CODE`.
+
+### Envoi automatique
+
+Sur un tag `v*`, le job `play` envoie le bundle sur la piste de test fermé (`alpha` dans l'API) et le soumet à l'examen de Google, une fois les trois compilations et leurs tests réussis. La version porte le nom du tag. Passer ensuite en production se fait à la main, depuis la Play Console, en promouvant la version testée.
+
+Le job a besoin d'un compte de service Google, à créer une fois :
+
+1. Dans Google Cloud, activer l'API Google Play Android Developer : https://console.cloud.google.com/apis/library/androidpublisher.googleapis.com.
+2. Dans IAM et administration, Comptes de service, créer un compte sans lui donner de rôle. Dans son onglet Clés, ajouter une clé au format JSON : le fichier se télécharge.
+3. Dans la Play Console, Utilisateurs et autorisations, inviter l'adresse du compte de service et lui donner, pour Soundwave, le droit de publier sur les pistes de test.
+4. Déclarer le contenu du fichier JSON dans le secret `PLAY_SERVICE_ACCOUNT_JSON` du dépôt, puis supprimer le fichier :
+
+```sh
+gh secret set PLAY_SERVICE_ACCOUNT_JSON < cle.json
+```
+
+Sans ce secret, le job s'arrête sans erreur et le bundle reste à envoyer à la main. L'application doit déjà exister dans la Play Console, avec un premier bundle envoyé à la main : l'API ne sait pas créer une fiche.
 
 ### Signature
 

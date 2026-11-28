@@ -261,3 +261,38 @@ jobs:
           else
             gh release create "$TAG" soundwave-* SHA256SUMS --title "$TAG" --generate-notes --verify-tag
           fi
+
+  # Sur un tag v*, envoie le bundle sur la piste de test fermé du Play Store
+  # et le soumet à l'examen de Google. Sans le secret, l'étape est sautée.
+  play:
+    if: github.ref_type == 'tag'
+    needs: [linux, windows, android]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Vérifier l'accès au Play Store
+        id: access
+        env:
+          PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -n "$PLAY_JSON" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Secret PLAY_SERVICE_ACCOUNT_JSON absent, pas d'envoi sur le Play Store."
+          fi
+
+      - uses: actions/download-artifact@v4
+        if: steps.access.outputs.ready == 'true'
+        with:
+          name: soundwave-android-bundle
+
+      # Épinglée sur son commit : l'action reçoit la clé du compte Play.
+      - name: Envoyer sur le test fermé
+        if: steps.access.outputs.ready == 'true'
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: dev.soundwave.game
+          releaseFiles: soundwave.aab
+          releaseName: ${{ github.ref_name }}
+          tracks: alpha
+          status: completed
