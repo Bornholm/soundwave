@@ -312,15 +312,29 @@ void install(const music::Partition& partition, const char* name, float seconds)
         std::snprintf(tagline, sizeof(tagline), tr("Sans tempo net, %d:%02d"), whole / 60, whole % 60);
     sim::setCustomTrackInfo(name, tagline);
 
-    // Décor : la station pour les tempos rapides, sinon la ville pour un son
-    // brillant et le canyon pour un son plus sourd.
+    // Thème parmi les neuf des morceaux livrés. La famille de couleurs suit le
+    // caractère du son : Acier pour un son qui cogne, Abysse pour un son sombre
+    // ou retenu, Néon sinon. Le décor suit le tempo : canyon lent, ville
+    // modérée, station rapide.
     float bright = 0.0f, weight = 0.0f;
     for (const music::Section& s : partition.sections) {
         bright += s.brightness * (s.end - s.start);
         weight += s.end - s.start;
     }
     bright = weight > 0.0f ? bright / weight : 0.5f;
-    theme = partition.tempo >= 150.0f ? 2 : bright >= 0.52f ? 0 : 1;
+    auto mean = [](const std::vector<float>& v) {
+        float sum = 0.0f;
+        for (float x : v) sum += x;
+        return v.empty() ? 0.0f : sum / static_cast<float>(v.size());
+    };
+    const float drive = mean(partition.drive), energy = mean(partition.energy);
+    enum Family { Neon, Steel, Abyss };
+    const Family family = drive >= 0.5f ? Steel : (energy < 0.55f || bright < 0.48f) ? Abyss : Neon;
+    enum Place { City, Canyon, Station };
+    const Place place = partition.tempo >= 136.0f ? Station : partition.tempo >= 114.0f ? City : Canyon;
+    // Thèmes livrés par famille, rangés en ville, canyon, station.
+    static const int kThemes[3][3] = {{0, 1, 2}, {3, 5, 4}, {8, 6, 7}};
+    theme = kThemes[family][place];
     serial++;
 }
 

@@ -19,7 +19,7 @@ Dans **Solo**, la ligne MORCEAU ouvre la liste des morceaux : à gauche les morc
 - **Derniers joués.** Le fichier ouvert est copié dans le dossier du jeu, qui garde les cinq derniers morceaux joués. Sur Linux, c'est `~/.local/share/soundwave/soundwave/songs`.
 - **Nom affiché.** Le titre et l'artiste lus dans les étiquettes du fichier, ou le nom du fichier s'il n'en a pas.
 - **Écoute.** Dans les réglages de partie, le morceau sélectionné se joue derrière le menu.
-- **Décor.** Il dépend du morceau : la station pour un tempo rapide, la ville pour un son brillant, le canyon sinon.
+- **Décor.** Il dépend du morceau, parmi les neuf thèmes des morceaux livrés. Les couleurs suivent le caractère du son : celles de la coupe Acier pour un son qui cogne, de la coupe Abysse pour un son sombre ou retenu, de la coupe Néon sinon. Le lieu suit le tempo : le canyon sous 114 BPM, la ville jusqu'à 136, la station au-delà.
 - **Sans tempo net.** Si le jeu ne trouve pas de pulsation régulière, il cale la piste sur une grille fixe et sur l'intensité du morceau, et l'indique sous le titre.
 
 
