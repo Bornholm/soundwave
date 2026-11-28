@@ -785,6 +785,26 @@ MeshData buildFlyer(int kind) {
     return mesh;
 }
 
+MeshData buildWeather() {
+    MeshData mesh;
+    Rng rng(4242u);
+    for (int i = 0; i < kWeatherParticles; i++) {
+        const glm::vec3 seed{rng.next(), rng.next(), rng.next()};
+        const float chance = rng.next();
+        const uint32_t base = static_cast<uint32_t>(mesh.vertices.size());
+        for (const glm::vec2 corner : {glm::vec2(-1.0f, 0.0f), glm::vec2(1.0f, 0.0f), glm::vec2(1.0f, 1.0f), glm::vec2(-1.0f, 1.0f)}) {
+            Vertex v;
+            v.pos = seed;
+            v.kind = chance;
+            v.uv = corner;
+            v.normal = {0.0f, 1.0f, 0.0f};
+            mesh.add(v);
+        }
+        mesh.quad(base, base + 1, base + 2, base + 3);
+    }
+    return mesh;
+}
+
 MeshData buildOrb() {
     MeshData mesh;
     const int rings = 10, sectors = 18;

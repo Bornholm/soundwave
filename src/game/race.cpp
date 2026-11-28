@@ -90,6 +90,11 @@ void Race::init(const RaceConfig& cfg, int local) {
     theme = custom ? customTheme() : cfg.track;
     songSerial = custom ? 100 + customSerial() : cfg.track;
     start(cfg, local);
+    // Météo : une variante du thème, toujours la même pour un même morceau.
+    weather.reset(weatherFor(theme, static_cast<uint32_t>(track.length * 10.0f) + static_cast<uint32_t>(track.beats.size())));
+    downbeatTimes.clear();
+    for (size_t i = 0; i < track.beats.size() && i < track.downbeats.size(); i++)
+        if (track.downbeats[i]) downbeatTimes.push_back(track.beats[i]);
     tally = {};
     score = {};
     scored = false;
@@ -342,6 +347,12 @@ void Race::updatePresentation(float dt) {
     float target[music::Partition::kSpectrumBands];
     const bool playing = world.countdown <= 0.0f && world.raceTime < track.duration;
     sim::song(config.track).spectrumAt(playing ? sim::songTime(world, track, player) : -1.0f, target);
+    {
+        const float songTime = sim::songTime(world, track, player);
+        const glm::vec3 ahead = track.at(player.dist).tangent;
+        weather.update(dt, songTime, sim::song(config.track).energyAt(songTime), playing, track.drops, downbeatTimes,
+                       std::atan2(ahead.x, -ahead.z));
+    }
     for (int k = 0; k < music::Partition::kSpectrumBands; k++) {
         const float rate = target[k] > bands[k] ? 30.0f : 5.0f;
         bands[k] += (target[k] - bands[k]) * (1.0f - std::exp(-dt * rate));
@@ -654,6 +665,8 @@ void Race::fill(const gfx::FontAtlas& fonts, glm::vec2 screen, gfx::FrameParams&
     }
     out.planePoint = camFrame.pos;
     out.planeNormal = camFrame.up;
+    out.camVelocity = track.at(playerDist).tangent * player.speed;
+    weather.fill(out, lightDecor);
 
     out.hud = nullptr;
     if (!showHud) return;

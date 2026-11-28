@@ -21,6 +21,9 @@ layout(set = 0, binding = 0) uniform Globals {
     vec4 mirrorClip;
     // x : part du décor gardée dans le reflet, 1 hors du reflet.
     vec4 mirrorFade;
+    // Effets du ciel : x force de l'aurore, y éclair de 0 à 1, z azimut de
+    // l'éclair, w graine de sa forme.
+    vec4 skyFx;
 } g;
 
 layout(push_constant) uniform Push {

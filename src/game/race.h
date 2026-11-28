@@ -5,6 +5,7 @@
 #include "game/hud.h"
 #include "game/input.h"
 #include "game/synth.h"
+#include "game/weather.h"
 #include "gfx/renderer.h"
 #include "sim/session.h"
 
@@ -71,6 +72,8 @@ struct Race : sim::Session {
     float bands[8] = {}; // niveaux de la musique, lissés pour l'affichage
     bool keepSong = false; // le morceau vient de l'hôte : ne pas le réanalyser
     int theme = 0;      // décor de la piste
+    Weather weather;    // particules, éclairs et aurore de la course
+    std::vector<float> downbeatTimes; // premiers temps de mesure, pour les éclairs
     int songSerial = 0; // change quand la piste change : le rendu la reconstruit alors
     bool pinToSync = false; // tient le vaisseau local sur le point de synchronisation
     bool showHud = true;

@@ -43,6 +43,12 @@ const uint32_t kSkyFrag[] =
 const uint32_t kTrailFrag[] =
 #include "trail_frag.inc"
     ;
+const uint32_t kWeatherVert[] =
+#include "weather_vert.inc"
+    ;
+const uint32_t kWeatherFrag[] =
+#include "weather_frag.inc"
+    ;
 const uint32_t kBloomDownFrag[] =
 #include "bloom_down_frag.inc"
     ;
@@ -79,6 +85,7 @@ struct Globals {
     glm::vec4 bandsHigh;
     glm::vec4 mirrorClip{0.0f, 0.0f, 0.0f, 1.0f};
     glm::vec4 mirrorFade{1.0f};
+    glm::vec4 skyFx{0.0f};
 };
 
 struct ScenePush {
@@ -348,6 +355,7 @@ void Renderer::init(Gpu& gpuRef, VkFormat output) {
         {Material::Ship, kWorldVert, kShipFrag, true, true, Blend::Opaque, "ship"},
         {Material::Sky, kSkyVert, kSkyFrag, false, false, Blend::Opaque, "sky"},
         {Material::Trail, kWorldVert, kTrailFrag, true, false, Blend::Additive, "trail"},
+        {Material::Weather, kWeatherVert, kWeatherFrag, true, false, Blend::Additive, "weather"},
     };
     for (const MaterialDef& def : defs) {
         PipelineDesc desc;
@@ -456,6 +464,7 @@ void Renderer::init(Gpu& gpuRef, VkFormat output) {
     shield = uploadMesh(*gpu, buildShield(), "shield");
     missile = uploadMesh(*gpu, buildMissile(), "missile");
     orb = uploadMesh(*gpu, buildOrb(), "orb");
+    weather = uploadMesh(*gpu, buildWeather(), "weather");
     for (int i = 0; i < 3; i++) flyerMeshes[i] = uploadMesh(*gpu, buildFlyer(i), "flyer");
 }
 
@@ -499,6 +508,7 @@ void Renderer::shutdown() {
     }
     destroyMesh(*gpu, shield);
     destroyMesh(*gpu, orb);
+    destroyMesh(*gpu, weather);
     for (Mesh& m : flyerMeshes) destroyMesh(*gpu, m);
     destroyMesh(*gpu, missile);
     for (int i = 0; i < static_cast<int>(Material::Count); i++) {
@@ -812,6 +822,21 @@ void Renderer::drawWorld(VkCommandBuffer cmd, const FrameParams& params, bool re
         pushScene(cmd, sceneLayout, push);
         vkCmdDrawIndexed(cmd, shield.indexCount, 1, 0, 0, 0);
     }
+    // Météo, sans reflet : des particules fines, qui ne se verraient pas dans
+    // la piste.
+    if (!reflection && params.weather.count > 0) {
+        const WeatherDraw& w = params.weather;
+        bind(Material::Weather);
+        bindMesh(cmd, weather);
+        ScenePush push;
+        push.colorA = glm::vec4(w.velocity, w.box);
+        push.colorB = glm::vec4(params.camVelocity, w.exposure);
+        push.colorC = glm::vec4(w.color, w.width);
+        pushScene(cmd, sceneLayout, push);
+        const uint32_t count = static_cast<uint32_t>(std::clamp(w.count, 0, kWeatherParticles));
+        vkCmdDrawIndexed(cmd, count * 6u, 1, 0, 0, 0);
+        bind(Material::Trail);
+    }
     // Orbes d'effets. Pas de reflet : ils sont brefs et déjà très lumineux.
     if (!reflection && params.fxCount > 0) {
         bindMesh(cmd, orb);
@@ -919,6 +944,7 @@ void Renderer::draw(VkCommandBuffer cmd, const FrameTarget& target, const FrameP
     Globals scene;
     scene.viewProj = viewProjection(params, aspect);
     scene.camPos = glm::vec4(params.camPos, params.time);
+    scene.skyFx = params.skyFx;
     scene.camRight = glm::vec4(right * tanX, 1.0f);
     scene.camUp = glm::vec4(up * tanY, 0.0f);
     scene.camForward = glm::vec4(forward, 0.0f);

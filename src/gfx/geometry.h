@@ -35,6 +35,10 @@ MeshData buildShield();
 MeshData buildFlyer(int kind);
 // Sphère de rayon 1, pour les effets lumineux : explosions, ondes, halos.
 MeshData buildOrb();
+// Particules de météo : chaque quadrilatère porte sa graine dans pos, de 0 à 1
+// sur les trois axes, et son coin dans uv. Le shader les place.
+constexpr int kWeatherParticles = 2400;
+MeshData buildWeather();
 MeshData buildMissile();
 
 } // namespace gfx

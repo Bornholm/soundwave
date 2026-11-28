@@ -65,6 +65,17 @@ struct MissileDraw {
 };
 
 // Tout ce que le rendu doit savoir d'une image. Rempli par le jeu.
+// Météo : des particules qui remplissent un cube centré sur la caméra et s'y
+// replient, étirées en traînées selon leur vitesse par rapport à la caméra.
+struct WeatherDraw {
+    int count = 0;               // particules dessinées, 0 pour aucune
+    glm::vec3 velocity{0.0f};    // vitesse des particules, en m/s
+    float box = 120.0f;          // côté du cube, en mètres
+    glm::vec3 color{1.0f};       // teinte multipliée par l'intensité
+    float width = 0.06f;         // largeur d'une particule, en mètres
+    float exposure = 1.0f / 45;  // longueur des traînées : vitesse relative × exposition
+};
+
 struct FrameParams {
     int slot = 0; // indice de frame en vol
     float time = 0.0f;
@@ -95,6 +106,11 @@ struct FrameParams {
     FlyerDraw flyers[kMaxFlyers];
     int fxCount = 0;
     FxDraw fx[kMaxFx];
+    WeatherDraw weather;
+    glm::vec3 camVelocity{0.0f}; // vitesse de la caméra, pour étirer les particules
+    // Effets du ciel : x force de l'aurore, y éclair de 0 à 1, z azimut de
+    // l'éclair en radians, w graine de sa forme.
+    glm::vec4 skyFx{0.0f};
     // Interface de l'image, facultative.
     const HudBatch* hud = nullptr;
 };
@@ -119,7 +135,7 @@ struct RenderSettings {
 // Les valeurs de base viennent de la ligne de commande.
 RenderSettings qualitySettings(int quality, const RenderSettings& base);
 
-enum class Material { Road, Neon, Building, Ship, Sky, Trail, Count };
+enum class Material { Road, Neon, Building, Ship, Sky, Trail, Weather, Count };
 
 // Temps GPU de chaque passe, mesurés par des horodatages dans la commande.
 // Les budgets du plan se vérifient avec ces chiffres, pas à l'estime.
@@ -204,7 +220,7 @@ struct Renderer {
     // Maillages du circuit chargé, puis ceux qui ne changent jamais.
     Mesh road, rails, gates, features, city;
     Mesh ships[sim::kShipCount], trails[sim::kShipCount];
-    Mesh shield, missile, orb, flyerMeshes[3];
+    Mesh shield, missile, orb, flyerMeshes[3], weather;
     Theme theme = themeFor(0);
     int loadedTrack = -1;
     float trackLead = 0.0f; // piste construite avant la ligne de départ

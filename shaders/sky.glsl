@@ -105,5 +105,35 @@ vec3 skyColor(vec3 d) {
                        (0.5 + 0.5 * sin(d.x * 7.0 + sin(d.z * 5.0 + g.camPos.w * 0.15) * 2.0));
         c += CYAN * aurora * 0.035 * (1.0 - inside);
     }
+
+    // Aurore : des rideaux de lumière aux couleurs du circuit, qui ondulent
+    // et s'avivent avec les aigus.
+    if (g.skyFx.x > 0.0 && d.y > 0.0) {
+        float t = g.camPos.w;
+        float azimuth = atan(d.x, -d.z);
+        float crest = 0.30 + 0.10 * sin(azimuth * 2.3 + t * 0.06) + 0.05 * sin(azimuth * 5.1 - t * 0.09);
+        float curtain = exp(-max(crest - d.y, 0.0) * 22.0) * smoothstep(crest + 0.28, crest, d.y);
+        float folds = 0.45 + 0.55 * skyNoise(azimuth * 18.0 + skyNoise(azimuth * 3.0 + t * 0.05) * 4.0 + t * 0.12);
+        float patches = smoothstep(0.25, 0.75, skyNoise(azimuth * 2.0 - t * 0.03 + 3.0));
+        vec3 tint = mix(CYAN, MAGENTA, smoothstep(crest, crest + 0.22, d.y));
+        c += tint * curtain * folds * patches * g.skyFx.x * (0.55 + 0.7 * g.bandsHigh.x) * 0.6;
+    }
+
+    // Éclair : le ciel s'illumine et un trait brisé tombe vers l'horizon.
+    if (g.skyFx.y > 0.0) {
+        float f = g.skyFx.y;
+        c += mix(haze, vec3(0.75, 0.8, 1.0), 0.6) * f * 0.5 * smoothstep(-0.1, 0.35, d.y);
+        float azimuth = atan(d.x, -d.z);
+        float x = azimuth - g.skyFx.z;
+        x -= 6.2831853 * floor(x / 6.2831853 + 0.5);
+        float seed = g.skyFx.w;
+        float zig = (skyNoise(d.y * 16.0 + seed * 13.0) - 0.5) * 0.10 + (skyNoise(d.y * 55.0 + seed * 7.0) - 0.5) * 0.03;
+        float top = 0.42 + 0.12 * hash11(seed);
+        float bolt = exp(-abs(x - zig) * 420.0) * smoothstep(top, top - 0.06, d.y) * step(0.0, d.y);
+        // Une branche qui part de la moitié haute.
+        float branch = exp(-abs(x - zig - (top * 0.7 - d.y) * 0.6) * 520.0) *
+                       step(top * 0.35, d.y) * step(d.y, top * 0.7);
+        c += vec3(0.85, 0.9, 1.0) * (bolt + 0.6 * branch) * f * 7.0;
+    }
     return c;
 }

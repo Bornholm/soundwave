@@ -254,6 +254,7 @@ set(GAME_SOURCES
   src/game/settings.cpp
   ${MUSIC_ASM}
   src/game/race.cpp
+  src/game/weather.cpp
   src/game/ui.cpp
   src/game/app.cpp)
 
