@@ -14,12 +14,16 @@
 #define DR_FLAC_NO_STDIO
 #include <dr_flac.h>
 
+#include <minimp4.h>
+#include <neaacdec.h>
+
 namespace music {
 
 namespace {
 
 uint32_t read32(const unsigned char* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; }
 uint16_t read16(const unsigned char* p) { return uint16_t(p[0] | p[1] << 8); }
+uint32_t read32be(const unsigned char* p) { return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | uint32_t(p[3]); }
 
 bool decodeWav(const unsigned char* data, size_t size, Audio& out, std::string& error) {
     int format = 0, bits = 0;
@@ -122,6 +126,136 @@ bool decodeFlac(const unsigned char* data, size_t size, Audio& out, std::string&
     return true;
 }
 
+// AAC : un décodeur FAAD2, qui rend des flottants et ramène tout au plus en
+// stéréo. Les trames décodées s'ajoutent à la suite dans `out`.
+class AacDecoder {
+  public:
+    AacDecoder() : handle(NeAACDecOpen()) {
+        if (!handle) return;
+        NeAACDecConfigurationPtr config = NeAACDecGetCurrentConfiguration(handle);
+        config->outputFormat = FAAD_FMT_FLOAT;
+        config->downMatrix = 1;
+        NeAACDecSetConfiguration(handle, config);
+    }
+    ~AacDecoder() {
+        if (handle) NeAACDecClose(handle);
+    }
+    AacDecoder(const AacDecoder&) = delete;
+    AacDecoder& operator=(const AacDecoder&) = delete;
+
+    NeAACDecHandle handle;
+
+    // Décode une trame. Renvoie le nombre d'octets lus, 0 en cas d'erreur.
+    size_t decode(const unsigned char* frame, size_t bytes, Audio& out) {
+        NeAACDecFrameInfo info{};
+        const float* pcm = static_cast<const float*>(
+            NeAACDecDecode(handle, &info, const_cast<unsigned char*>(frame), static_cast<unsigned long>(bytes)));
+        if (info.error != 0) return 0;
+        if (!pcm || info.samples == 0 || info.channels == 0) return info.bytesconsumed;
+        const int channels = info.channels;
+        if (out.channels == 0) {
+            out.channels = channels > 2 ? 2 : channels;
+            out.sampleRate = int(info.samplerate);
+        }
+        // Le nombre de canaux peut changer d'une trame à l'autre, par exemple
+        // quand la stéréo paramétrique s'enclenche : on ramène à celui du début.
+        const size_t frames = info.samples / size_t(channels);
+        for (size_t i = 0; i < frames; ++i) {
+            const float* in = pcm + i * size_t(channels);
+            if (channels == out.channels || (channels > 2 && out.channels == 2)) {
+                for (int c = 0; c < out.channels; ++c) out.samples.push_back(in[c]);
+            } else {
+                float sum = 0.0f;
+                for (int c = 0; c < channels; ++c) sum += in[c];
+                for (int c = 0; c < out.channels; ++c) out.samples.push_back(sum / float(channels));
+            }
+        }
+        return info.bytesconsumed;
+    }
+};
+
+struct MemoryFile {
+    const unsigned char* data;
+    size_t size;
+};
+
+int readMemory(int64_t offset, void* buffer, size_t size, void* token) {
+    const MemoryFile* file = static_cast<const MemoryFile*>(token);
+    if (offset < 0 || uint64_t(offset) > file->size || size > file->size - size_t(offset)) return 1;
+    std::memcpy(buffer, file->data + offset, size);
+    return 0;
+}
+
+// M4A : conteneur MP4 avec une piste AAC.
+bool decodeM4a(const unsigned char* data, size_t size, Audio& out, std::string& error) {
+    MemoryFile file{data, size};
+    MP4D_demux_t mp4{};
+    if (!MP4D_open(&mp4, readMemory, &file, int64_t(size))) {
+        MP4D_close(&mp4);
+        error = "fichier M4A invalide";
+        return false;
+    }
+    int track = -1;
+    for (unsigned t = 0; t < mp4.track_count && track < 0; t++)
+        if (mp4.track[t].handler_type == MP4D_HANDLER_TYPE_SOUN &&
+            mp4.track[t].object_type_indication == MP4_OBJECT_TYPE_AUDIO_ISO_IEC_14496_3)
+            track = int(t);
+    if (track < 0) {
+        MP4D_close(&mp4);
+        error = "pas de piste AAC dans ce fichier (ALAC non pris en charge)";
+        return false;
+    }
+    const MP4D_track_t& tr = mp4.track[track];
+    AacDecoder decoder;
+    unsigned long rate = 0;
+    unsigned char channels = 0;
+    if (!decoder.handle || !tr.dsi ||
+        NeAACDecInit2(decoder.handle, tr.dsi, tr.dsi_bytes, &rate, &channels) < 0) {
+        MP4D_close(&mp4);
+        error = "piste AAC illisible";
+        return false;
+    }
+    unsigned failed = 0;
+    for (unsigned i = 0; i < tr.sample_count; i++) {
+        unsigned bytes = 0, dts = 0, pts = 0, duration = 0;
+        int sync = 0;
+        const MP4D_file_offset_t at = MP4D_frame_offset(&mp4, unsigned(track), i, &bytes, &dts, &pts, &duration, &sync);
+        if (bytes == 0 || at > size || bytes > size - size_t(at)) break;
+        // Une trame abîmée ne coûte qu'un instant de silence ; trop d'erreurs
+        // et le fichier est refusé.
+        if (decoder.decode(data + at, bytes, out) == 0 && ++failed > 50) break;
+    }
+    MP4D_close(&mp4);
+    if (failed > 50) {
+        error = "piste AAC illisible";
+        return false;
+    }
+    return true;
+}
+
+// AAC brut : une suite de trames ADTS, chacune avec son en-tête.
+bool decodeAdts(const unsigned char* data, size_t size, Audio& out, std::string& error) {
+    AacDecoder decoder;
+    unsigned long rate = 0;
+    unsigned char channels = 0;
+    const long skipped = decoder.handle
+        ? NeAACDecInit(decoder.handle, const_cast<unsigned char*>(data), static_cast<unsigned long>(size), &rate, &channels)
+        : -1;
+    if (skipped < 0) {
+        error = "fichier AAC invalide";
+        return false;
+    }
+    size_t at = size_t(skipped);
+    while (at + 7 <= size) {
+        const size_t used = decoder.decode(data + at, size - at, out);
+        if (used == 0) break;
+        at += used;
+    }
+    return true;
+}
+
+bool isAdts(const unsigned char* data, size_t size) { return size >= 7 && data[0] == 0xFF && (data[1] & 0xF6) == 0xF0; }
+
 } // namespace
 
 std::vector<float> Audio::mono() const {
@@ -140,9 +274,10 @@ bool decodeMemory(const unsigned char* data, size_t size, Audio& out, std::strin
     if (size >= 12 && !std::memcmp(data, "RIFF", 4) && !std::memcmp(data + 8, "WAVE", 4)) ok = decodeWav(data, size, out, error);
     else if (size >= 4 && !std::memcmp(data, "OggS", 4)) ok = decodeVorbis(data, size, out, error);
     else if (size >= 4 && !std::memcmp(data, "fLaC", 4)) ok = decodeFlac(data, size, out, error);
+    else if (isAdts(data, size)) ok = decodeAdts(data, size, out, error);
     else if (size >= 3 && (!std::memcmp(data, "ID3", 3) || (data[0] == 0xFF && (data[1] & 0xE0) == 0xE0)))
         ok = decodeMp3(data, size, out, error);
-    else if (size >= 12 && !std::memcmp(data + 4, "ftyp", 4)) error = "format AAC ou M4A non pris en charge";
+    else if (size >= 12 && !std::memcmp(data + 4, "ftyp", 4)) ok = decodeM4a(data, size, out, error);
     else error = "format audio non reconnu";
     if (ok && out.samples.empty()) {
         error = "fichier audio vide";
@@ -277,6 +412,49 @@ void flacTags(const unsigned char* data, size_t size, std::string& artist, std::
     }
 }
 
+// Étiquettes d'un M4A : les boîtes « ©nam » et « ©ART » de la liste ilst,
+// chacune suivie d'une boîte « data » qui porte le texte en UTF-8. On les
+// cherche dans la boîte moov, au début ou à la fin du fichier.
+void mp4Tags(const unsigned char* data, size_t size, std::string& artist, std::string& title) {
+    auto box = [&](size_t from, size_t to, const char* type, size_t& start, size_t& end) {
+        for (size_t at = from; at + 8 <= to;) {
+            size_t length = read32be(data + at);
+            size_t head = 8;
+            if (length == 1 && at + 16 <= to) {
+                const uint64_t big = uint64_t(read32be(data + at + 8)) << 32 | read32be(data + at + 12);
+                if (big > to - at) return false;
+                length = size_t(big);
+                head = 16;
+            } else if (length == 0) {
+                length = to - at;
+            }
+            if (length < head || length > to - at) return false;
+            if (!std::memcmp(data + at + 4, type, 4)) {
+                start = at + head;
+                end = at + length;
+                return true;
+            }
+            at += length;
+        }
+        return false;
+    };
+    size_t moov0, moov1, udta0, udta1, meta0, meta1, ilst0, ilst1;
+    if (!box(0, size, "moov", moov0, moov1) || !box(moov0, moov1, "udta", udta0, udta1) ||
+        !box(udta0, udta1, "meta", meta0, meta1))
+        return;
+    // meta est une boîte pleine : version et drapeaux avant ses enfants.
+    if (meta0 + 4 > meta1 || !box(meta0 + 4, meta1, "ilst", ilst0, ilst1)) return;
+    auto text = [&](const char* type, std::string& into) {
+        size_t item0, item1, data0, data1;
+        if (!box(ilst0, ilst1, type, item0, item1) || !box(item0, item1, "data", data0, data1)) return;
+        // Type (1 pour UTF-8) et langue, puis le texte.
+        if (data0 + 8 > data1 || read32be(data + data0) != 1) return;
+        into.assign(reinterpret_cast<const char*>(data + data0 + 8), data1 - data0 - 8);
+    };
+    text("\xA9nam", title);
+    text("\xA9" "ART", artist);
+}
+
 } // namespace
 
 std::string titleOf(const unsigned char* data, size_t size) {
@@ -285,6 +463,8 @@ std::string titleOf(const unsigned char* data, size_t size) {
         id3Tags(data, size, artist, title);
     } else if (size >= 4 && !std::memcmp(data, "fLaC", 4)) {
         flacTags(data, size, artist, title);
+    } else if (size >= 12 && !std::memcmp(data + 4, "ftyp", 4)) {
+        mp4Tags(data, size, artist, title);
     } else if (size >= 4 && !std::memcmp(data, "OggS", 4)) {
         int code = 0;
         if (stb_vorbis* v = stb_vorbis_open_memory(data, int(size), &code, nullptr)) {

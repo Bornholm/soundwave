@@ -32,7 +32,7 @@ TutorialPage tutorialPage(int index) {
         p.title = "VOS MORCEAUX";
         p.hud = kHudSongBar;
         line("Dans Solo, la ligne MORCEAU ouvre la liste des morceaux.");
-        line("CHOISIR UN FICHIER y prend un morceau de votre appareil : MP3, Ogg, FLAC ou WAV.");
+        line("CHOISIR UN FICHIER y prend un morceau de votre appareil : MP3, Ogg, FLAC, WAV ou AAC.");
         line("Le jeu en tire une piste et garde vos cinq derniers morceaux.");
         break;
     case 2:

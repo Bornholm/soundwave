@@ -26,7 +26,7 @@ Essai d'une coupe entière en réseau, sans interface. Les deux instances encha�
 
 ## Analyse d'un morceau
 
-`build/analyze` lit un fichier MP3, Ogg Vorbis, FLAC ou WAV et affiche ce que le jeu en tire : tempo, temps, attaques, sections.
+`build/analyze` lit un fichier MP3, Ogg Vorbis, FLAC, WAV, M4A ou AAC et affiche ce que le jeu en tire : tempo, temps, attaques, sections.
 
 ```sh
 ./build/analyze assets/music/neon.ogg

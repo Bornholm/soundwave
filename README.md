@@ -35,4 +35,4 @@ Les formats lus sont le MP3, l'Ogg Vorbis, le FLAC et le WAV.
 
 ## Licence
 
-Le code est publié sous licence [GNU GPL version 3](LICENSE). La police Orbitron est sous licence [OFL](assets/fonts/OFL.md). Les neuf morceaux livrés et le thème ont été générés avec le modèle Lyria de Google.
+Le code est publié sous licence [GNU GPL version 3](LICENSE). La police Orbitron est sous licence [OFL](assets/fonts/OFL.md). Le décodage de l'AAC repose sur [FAAD2](https://github.com/knik0/faad2), sous licence GNU GPL version 2 ou ultérieure, et la lecture du M4A sur [minimp4](https://github.com/lieff/minimp4), dans le domaine public. Les neuf morceaux livrés et le thème ont été générés avec le modèle Lyria de Google.

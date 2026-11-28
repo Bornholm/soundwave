@@ -43,7 +43,17 @@ FetchContent_Declare(stb
 FetchContent_Declare(dr_libs
   URL ${GH}/mackron/dr_libs/archive/e381981afa52800b9a3864df548353ff67252fbc.tar.gz
   SOURCE_SUBDIR _none)
-FetchContent_MakeAvailable(vulkan_headers volk vma glm stb dr_libs)
+# AAC et M4A : FAAD2 décode l'AAC (GPL-2.0 ou ultérieure), minimp4 lit le
+# conteneur MP4 (domaine public).
+FetchContent_Declare(faad2
+  URL ${GH}/knik0/faad2/archive/refs/tags/2.11.4.tar.gz
+  URL_HASH SHA256=ee479ccbae4a8387ab696e6f21a481bd83fe3881471cafa81b4ae59d7d3aed43
+  SOURCE_SUBDIR _none)
+FetchContent_Declare(minimp4
+  URL ${GH}/lieff/minimp4/archive/65fab0a062c3cd5befd98ecbaa890108cd45c226.tar.gz
+  URL_HASH SHA256=da162001d8b48557c9d8cb5bc34f4cecd0f67e5e81a59236057c58c6dbca3ae9
+  SOURCE_SUBDIR _none)
+FetchContent_MakeAvailable(vulkan_headers volk vma glm stb dr_libs faad2 minimp4)
 
 # SDL est compilé avec le jeu sur Android, et sur Linux quand le système ne
 # fournit pas SDL3 : l'exécutable l'embarque alors en statique.
@@ -94,6 +104,22 @@ target_compile_definitions(third_party PUBLIC
   GLM_ENABLE_EXPERIMENTAL)
 target_compile_options(third_party PRIVATE -w)
 set_target_properties(third_party PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# FAAD2 compilé à part, avec les réglages de son propre CMake : virgule
+# flottante, sans DRM (la radio numérique), avec la compression de dynamique.
+file(GLOB FAAD2_SOURCES ${faad2_SOURCE_DIR}/libfaad/*.c)
+add_library(faad2 STATIC ${FAAD2_SOURCES} src/third_party/minimp4.c)
+target_include_directories(faad2 PRIVATE ${faad2_SOURCE_DIR}/libfaad)
+target_include_directories(faad2 SYSTEM PUBLIC ${faad2_SOURCE_DIR}/include ${minimp4_SOURCE_DIR})
+target_compile_definitions(faad2 PRIVATE
+  HAVE_INTTYPES_H=1 HAVE_MEMCPY=1 HAVE_STRING_H=1 HAVE_STRINGS_H=1
+  HAVE_SYS_STAT_H=1 HAVE_SYS_TYPES_H=1 HAVE_LRINTF=1 APPLY_DRC
+  PACKAGE_VERSION="2.11.4")
+target_compile_options(faad2 PRIVATE -w)
+set_target_properties(faad2 PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(NOT WIN32)
+  target_link_libraries(faad2 PUBLIC m)
+endif()
 
 # Shaders : GLSL compilé en SPIR-V au build, puis inclus dans le binaire sous
 # forme de tableaux C. Aucun fichier de shader à charger à l'exécution.
@@ -179,7 +205,7 @@ set_target_properties(music PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # Décodage des fichiers audio, à part : il dépend de stb_vorbis.
 add_library(music_decode STATIC src/music/decode.cpp)
 target_include_directories(music_decode SYSTEM PRIVATE ${stb_SOURCE_DIR} ${dr_libs_SOURCE_DIR})
-target_link_libraries(music_decode PUBLIC music PRIVATE third_party)
+target_link_libraries(music_decode PUBLIC music PRIVATE third_party faad2)
 target_compile_options(music_decode PRIVATE -Wall -Wextra -fno-exceptions -fno-rtti)
 set_target_properties(music_decode PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
@@ -192,7 +218,8 @@ if(NOT ANDROID)
   target_link_libraries(sim_tests PRIVATE sim)
   add_test(NAME sim COMMAND sim_tests)
   add_executable(music_tests tests/music_tests.cpp)
-  target_link_libraries(music_tests PRIVATE music)
+  target_link_libraries(music_tests PRIVATE music music_decode)
+  target_compile_definitions(music_tests PRIVATE SOUNDWAVE_TEST_DATA="${CMAKE_SOURCE_DIR}/tests/data")
   add_test(NAME music COMMAND music_tests)
   add_executable(analyze tools/analyze.cpp)
   target_link_libraries(analyze PRIVATE music_decode third_party)

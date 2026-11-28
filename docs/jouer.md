@@ -14,7 +14,7 @@ Chaque piste est générée à partir d'un morceau de musique. La course va de s
 
 Dans **Solo**, la ligne MORCEAU ouvre la liste des morceaux : à gauche les morceaux livrés, coupe par coupe, à droite vos cinq derniers morceaux joués, du plus récent au plus ancien. CHOISIR UN FICHIER ouvre le sélecteur de fichiers du système.
 
-- **Formats.** MP3, Ogg Vorbis, FLAC et WAV. L'AAC, le M4A et l'Opus ne sont pas lus.
+- **Formats.** MP3, Ogg Vorbis, FLAC, WAV et AAC, en fichier M4A ou brut. Le M4A sans perte (ALAC) et l'Opus ne sont pas lus.
 - **Durée.** 30 secondes au moins. Au-delà de 8 minutes, seules les 8 premières servent.
 - **Derniers joués.** Le fichier ouvert est copié dans le dossier du jeu, qui garde les cinq derniers morceaux joués. Sur Linux, c'est `~/.local/share/soundwave/soundwave/songs`.
 - **Nom affiché.** Le titre et l'artiste lus dans les étiquettes du fichier, ou le nom du fichier s'il n'en a pas.

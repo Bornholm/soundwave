@@ -49,7 +49,7 @@ const Entry kEntries[] = {
     {"INCLUS", "INCLUDED", "INCLUIDAS"},
     {"RÉCENTS", "RECENT", "RECIENTES"},
     {"Vos morceaux apparaîtront ici", "Your songs will appear here", "Tus canciones aparecerán aquí"},
-    {"MP3, Ogg, FLAC ou WAV", "MP3, Ogg, FLAC or WAV", "MP3, Ogg, FLAC o WAV"},
+    {"MP3, Ogg, FLAC, WAV ou AAC", "MP3, Ogg, FLAC, WAV or AAC", "MP3, Ogg, FLAC, WAV o AAC"},
     // Réglages de partie
     {"PARTIE SOLO", "SOLO RACE", "CARRERA EN SOLITARIO"},
     {"MORCEAU", "TRACK", "TEMA"},
@@ -168,7 +168,7 @@ const Entry kEntries[] = {
     {"La barre du haut suit le morceau, le radar à droite montre qui vous entoure.", "The top bar follows the song, the radar on the right shows who is around you.", "La barra de arriba sigue el tema, el radar a la derecha muestra quién te rodea."},
     {"VOS MORCEAUX", "YOUR SONGS", "TUS CANCIONES"},
     {"Dans Solo, la ligne MORCEAU ouvre la liste des morceaux.", "In Solo, the TRACK line opens the song list.", "En Solo, la línea TEMA abre la lista de canciones."},
-    {"CHOISIR UN FICHIER y prend un morceau de votre appareil : MP3, Ogg, FLAC ou WAV.", "CHOOSE A FILE picks a song from your device: MP3, Ogg, FLAC or WAV.", "ELEGIR UN ARCHIVO toma una canción de tu dispositivo: MP3, Ogg, FLAC o WAV."},
+    {"CHOISIR UN FICHIER y prend un morceau de votre appareil : MP3, Ogg, FLAC, WAV ou AAC.", "CHOOSE A FILE picks a song from your device: MP3, Ogg, FLAC, WAV or AAC.", "ELEGIR UN ARCHIVO toma una canción de tu dispositivo: MP3, Ogg, FLAC, WAV o AAC."},
     {"Le jeu en tire une piste et garde vos cinq derniers morceaux.", "The game builds a track from it and keeps your last five songs.", "El juego crea una pista con ella y guarda tus cinco últimas canciones."},
     {"PILOTER", "STEERING", "PILOTAR"},
     {"Touchez les flèches en bas de l'écran pour tourner.", "Tap the arrows at the bottom of the screen to steer.", "Toca las flechas de abajo para girar."},

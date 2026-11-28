@@ -1,6 +1,7 @@
 // Tests de l'analyse audio sur des signaux synthétiques, dont on connaît le
 // tempo, les temps et les sections.
 #include "music/analysis.h"
+#include "music/decode.h"
 
 #include <cmath>
 #include <cstdint>
@@ -195,6 +196,41 @@ void testDegenerate() {
     CHECK(p.confidence < 0.3f, "confiance %.2f sur un son tenu", p.confidence);
 }
 
+// AAC en M4A et en ADTS : un la à 440 Hz d'une seconde.
+void testAac() {
+    for (const char* name : {"la.m4a", "la.aac"}) {
+        const std::string path = std::string(SOUNDWAVE_TEST_DATA) + "/" + name;
+        music::Audio audio;
+        std::string error;
+        const bool ok = music::decodeFile(path, audio, error);
+        CHECK(ok, "%s : %s", name, error.c_str());
+        if (!ok) continue;
+        CHECK(audio.sampleRate == 44100, "%s : %d Hz", name, audio.sampleRate);
+        const float seconds = float(audio.frames()) / float(audio.sampleRate);
+        CHECK(seconds > 0.95f && seconds < 1.1f, "%s : %.3f s", name, seconds);
+        // Fréquence par les passages à zéro, au milieu du son.
+        const std::vector<float> mono = audio.mono();
+        int crossings = 0;
+        const size_t from = mono.size() / 4, to = mono.size() * 3 / 4;
+        for (size_t i = from + 1; i < to; i++) crossings += (mono[i - 1] < 0.0f) != (mono[i] < 0.0f);
+        const float hz = float(crossings) * 0.5f / (float(to - from) / float(audio.sampleRate));
+        CHECK(std::abs(hz - 440.0f) < 5.0f, "%s : %.1f Hz", name, hz);
+    }
+    // Le titre et l'artiste du M4A.
+    std::FILE* file = std::fopen((std::string(SOUNDWAVE_TEST_DATA) + "/la.m4a").c_str(), "rb");
+    CHECK(file != nullptr, "la.m4a introuvable");
+    if (!file) return;
+    std::vector<unsigned char> bytes(65536);
+    bytes.resize(std::fread(bytes.data(), 1, bytes.size(), file));
+    std::fclose(file);
+    const std::string title = music::titleOf(bytes.data(), bytes.size());
+    CHECK(title == "Diapason - La", "titre « %s »", title.c_str());
+    // Un fichier tronqué est refusé sans planter.
+    music::Audio audio;
+    std::string error;
+    music::decodeMemory(bytes.data(), bytes.size() / 3, audio, error);
+}
+
 } // namespace
 
 int main() {
@@ -203,6 +239,7 @@ int main() {
     testSections();
     testPacking();
     testDegenerate();
+    testAac();
     if (failures) {
         std::printf("%d échec(s)\n", failures);
         return 1;

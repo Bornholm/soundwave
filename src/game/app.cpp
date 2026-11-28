@@ -123,7 +123,7 @@ void App::selectSongNow(int index) {
 void App::openSongDialog() {
     // Les filtres doivent rester valides jusqu'au retour du sélecteur.
     static SDL_DialogFileFilter filters[2];
-    filters[0] = {tr("Musique"), "mp3;ogg;flac;wav"};
+    filters[0] = {tr("Musique"), "mp3;ogg;flac;wav;m4a;aac"};
     filters[1] = {tr("Tous les fichiers"), "*"};
     {
         std::lock_guard<std::mutex> lock(dialogMutex);
@@ -1458,7 +1458,7 @@ void App::drawMenus(glm::vec2) {
         if (mine == 0) {
             ui.panel({right, 400.0f}, {330.0f, 176.0f});
             ui.text({right, 396.0f}, "Vos morceaux apparaîtront ici", 22.0f, kDim);
-            ui.text({right, 430.0f}, "MP3, Ogg, FLAC ou WAV", 19.0f, kDim);
+            ui.text({right, 430.0f}, "MP3, Ogg, FLAC, WAV ou AAC", 19.0f, kDim);
         }
         return;
     }
