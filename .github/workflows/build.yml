@@ -71,7 +71,9 @@ jobs:
         run: ctest --test-dir build --output-on-failure
 
       # Les partitions embarquées doivent suivre l'analyse : après un
-      # changement de l'analyse, relancer tools/partitions.sh.
+      # changement de l'analyse, relancer tools/partitions.sh. Le contrôle
+      # compare l'empreinte des sources, pas le résultat de l'analyse, qui
+      # dépend du compilateur.
       - name: Vérifier les partitions des morceaux livrés
         run: tools/partitions.sh --check
 
