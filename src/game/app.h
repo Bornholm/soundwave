@@ -100,6 +100,7 @@ struct App {
         std::vector<uint8_t> partition; // morceau du joueur seulement
         std::string title;                 // celui des étiquettes, jamais le nom du fichier
         std::vector<uint32_t> fingerprint; // empreinte acoustique du morceau du joueur
+        SongEntry song;                    // le morceau couru, pour « mes morceaux »
         bool sent = false;
     } lastRun;
     void publishLastRun();
@@ -125,6 +126,7 @@ struct App {
     bool pickTyping = false;
     double pickTypedAt = 0.0;
     std::string pickRequested; // recherche et page déjà demandées
+    double pickSentAt = 0.0;
     void drawBoardSongs();
     SongEntry currentSong();
     std::string songName(const SongEntry& song);

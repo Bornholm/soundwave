@@ -349,15 +349,17 @@ void App::drawBoardSongs() {
         }
         const bool blink = pickTyping && static_cast<int>(now * 2.0) % 2 == 0;
         std::snprintf(buf, sizeof(buf), "%s%s", pickSearch, blink ? "_" : "");
-        if (ui.link({800.0f, cursor + 40.0f}, 500.0f, "RECHERCHE", buf[0] ? buf : tr("Toucher pour chercher"))) {
+        const bool toggled = ui.link({800.0f, cursor + 40.0f}, 500.0f, "RECHERCHE", buf[0] ? buf : tr("Toucher pour chercher"));
+        if (toggled) {
             if (pickTyping) {
                 stopTyping();
             } else {
                 pickTyping = true;
                 if (window) SDL_StartTextInput(window);
             }
+        } else if (pickTyping && ui.in.accept) {
+            stopTyping(); // Entrée valide la recherche, sauf si elle vient de l'ouvrir
         }
-        if (pickTyping && ui.in.accept) stopTyping();
         cursor += 80.0f + kGap;
         rows = 6;
     }
@@ -373,8 +375,11 @@ void App::drawBoardSongs() {
         const int sort = pickSort < 0 ? 2 : pickSort;
         const bool ascending = pickSort < 0 ? false : pickAscending;
         const std::string key = std::string(pickSearch) + "|" + std::to_string(pickPage) + "|" + kSortKeys[sort] + (ascending ? "+" : "-");
+        // Après un échec, une nouvelle tentative toutes les cinq secondes.
+        if (online.songList().failed && now - pickSentAt > 5.0) pickRequested.clear();
         if (key != pickRequested && now - pickTypedAt > 0.4) {
             pickRequested = key;
+            pickSentAt = now;
             online.requestSongs(pickSearch, kSortKeys[sort], ascending, pickPage * rows, rows);
         }
         const SongList& l = online.songList();
@@ -394,7 +399,7 @@ void App::drawBoardSongs() {
             // Le morceau chargé d'abord, puis ceux publiés ou reconnus.
             if (track == sim::kCustomTrack) list.push_back(currentSong());
             for (const SongEntry& e : online.mySongs())
-                if (list.empty() || e.hash != list.front().hash) list.push_back(e);
+                if (std::none_of(list.begin(), list.end(), [&](const SongEntry& o) { return o.hash == e.hash; })) list.push_back(e);
             empty = "Vos morceaux publiés apparaîtront ici";
         }
         // Pilotes et dernière course : demandés au serveur à l'ouverture de
@@ -427,7 +432,9 @@ void App::drawBoardSongs() {
         total = static_cast<int>(list.size());
     }
     const int pages = std::max(1, (total + rows - 1) / rows);
-    pickPage = std::clamp(pickPage, 0, pages - 1);
+    // Liste publique en cours de chargement : son total n'est pas encore
+    // connu, la page demandée est gardée.
+    if (pickTab != 2 || (!online.songList().loading && !online.songList().failed)) pickPage = std::clamp(pickPage, 0, pages - 1);
 
     // En-têtes : toucher une colonne trie dessus, la toucher encore inverse
     // le sens. Les noms montent, les nombres et les dates descendent d'abord.
@@ -523,9 +530,13 @@ void App::drawBoardSongs() {
 
 void App::drawBoard() {
     char buf[160];
-    ui.title({800.0f, 80.0f}, "CLASSEMENT", 56.0f);
+    ui.title({800.0f, 76.0f}, "CLASSEMENT", 56.0f);
+    ui.text({800.0f, 114.0f}, "Comptent les courses solo à trois adversaires aux personnalités variées", 18.0f, kQuiet);
+    // Encarts séparés d'un même écart : deux rangées de réglages, la table,
+    // les boutons.
+    constexpr float kGap = 16.0f;
     const float left = 420.0f, right = 1180.0f, half = 330.0f;
-    float y = 170.0f;
+    float y = 136.0f + 40.0f;
     // À l'ouverture : le morceau choisi dans le jeu. La ligne MORCEAU ouvre
     // l'écran de choix, avec la liste de tous les morceaux publiés.
     if (boardPick.hash.empty()) boardPick = currentSong();
@@ -540,7 +551,7 @@ void App::drawBoard() {
     static const char* const kLevels[] = {"Facile", "Normale", "Difficile"};
     if (int d = ui.selector({right, y}, half, "DIFFICULTÉ", kLevels[boardDifficulty]); d != 0)
         boardDifficulty = (boardDifficulty + d + 3) % 3;
-    y += 76.0f;
+    y += 80.0f + kGap;
     if (int d = ui.selector({left, y}, half, "VAISSEAU", boardShip < 0 ? tr("Tous") : sim::shipStats(boardShip).name); d != 0)
         boardShip = (boardShip + 1 + d + sim::kShipCount + 1) % (sim::kShipCount + 1) - 1;
     // Zones : le monde, les continents, puis le pays du joueur s'il en a un.
@@ -562,54 +573,73 @@ void App::drawBoard() {
         online.requestBoard(q);
     }
 
-    // Tableau : place, pseudo, pays, vaisseau, score, temps.
+    // Tableau : place, pseudo, pays, vaisseau, score, temps. Un seul cadre,
+    // aligné sur les réglages, des filets entre les lignes ; la place du
+    // joueur hors des dix premiers vient en onzième ligne.
     const BoardView& b = online.board();
-    const float x0 = 300.0f, tableTop = 330.0f, line = 36.0f;
-    auto row = [&](float ry, const OnlineEntry& e, vec4 color) {
+    const float tableLeft = left - half, tableRight = right + half;
+    const float panelTop = y + 40.0f + kGap;
+    const float headerY = panelTop + 22.0f;
+    const float rowTop = panelTop + 64.0f, line = 36.0f;
+    constexpr int kRows = 11;
+    const float panelBottom = rowTop + line * (kRows - 1) + 26.0f;
+    ui.panel({800.0f, (panelTop + panelBottom) * 0.5f}, {(tableRight - tableLeft) * 0.5f, (panelBottom - panelTop) * 0.5f});
+    const float colPos = tableLeft + 90.0f, colName = tableLeft + 120.0f, colCountry = tableLeft + 690.0f, colShip = tableLeft + 790.0f;
+    const float colScore = tableRight - 200.0f, colTime = tableRight - 30.0f;
+    const vec4 headerColor{1.0f, 1.0f, 1.0f, 0.55f}; // comme les en-têtes de la table des morceaux
+    ui.text({colName, headerY + 7.0f}, "PILOTE", 19.0f, headerColor, Align::Left, FontId::Bold);
+    ui.text({colCountry, headerY + 7.0f}, "PAYS", 19.0f, headerColor, Align::Left, FontId::Bold);
+    ui.text({colShip, headerY + 7.0f}, "VAISSEAU", 19.0f, headerColor, Align::Left, FontId::Bold);
+    ui.text({colScore, headerY + 7.0f}, "SCORE", 19.0f, headerColor, Align::Right, FontId::Bold);
+    ui.text({colTime, headerY + 7.0f}, "TEMPS", 19.0f, headerColor, Align::Right, FontId::Bold);
+    auto row = [&](float ry, const OnlineEntry& e, bool me) {
+        const vec4 color = me ? kYellow : kWhite;
+        if (me) ui.hud->roundRect({800.0f, ry - 8.0f}, {(tableRight - tableLeft) * 0.5f - 10.0f, 16.0f}, 8.0f, vec4(1.0f, 0.8f, 0.25f, 0.10f), vec4(0.0f), 0.0f);
         std::snprintf(buf, sizeof(buf), "%d", e.position);
-        ui.text({x0 + 40.0f, ry}, buf, 24.0f, color, Align::Right, FontId::Bold);
-        ui.text({x0 + 70.0f, ry}, e.name.c_str(), 24.0f, color, Align::Left);
-        ui.text({x0 + 520.0f, ry}, e.country.c_str(), 22.0f, kDim, Align::Left);
-        ui.text({x0 + 600.0f, ry}, sim::shipStats(std::clamp(e.ship, 0, sim::kShipCount - 1)).name, 22.0f, kDim, Align::Left);
+        ui.text({colPos, ry}, buf, 22.0f, color, Align::Right, FontId::Bold);
+        ui.text({colName, ry}, clip(e.name.c_str(), 20).c_str(), 22.0f, color, Align::Left, FontId::Bold);
+        ui.text({colCountry, ry}, e.country.c_str(), 20.0f, kDim, Align::Left);
+        ui.text({colShip, ry}, sim::shipStats(std::clamp(e.ship, 0, sim::kShipCount - 1)).name, 20.0f, kDim, Align::Left);
         std::snprintf(buf, sizeof(buf), "%d", e.score);
-        ui.text({x0 + 880.0f, ry}, buf, 24.0f, color, Align::Right, FontId::Bold);
+        ui.text({colScore, ry}, buf, 22.0f, color, Align::Right, FontId::Bold);
         formatTime(buf, sizeof(buf), e.time);
-        ui.text({x0 + 1000.0f, ry}, buf, 22.0f, kDim, Align::Right);
+        ui.text({colTime, ry}, buf, 20.0f, kDim, Align::Right);
     };
-    ui.panel({800.0f, tableTop + 184.0f}, {560.0f, 206.0f});
-    ui.text({x0 + 70.0f, tableTop - 6.0f}, "PILOTE", 18.0f, kQuiet, Align::Left);
-    ui.text({x0 + 880.0f, tableTop - 6.0f}, "SCORE", 18.0f, kQuiet, Align::Right);
-    ui.text({x0 + 1000.0f, tableTop - 6.0f}, "TEMPS", 18.0f, kQuiet, Align::Right);
-    float ry = tableTop + line;
+    auto rule = [&](float ry, float alpha) {
+        ui.hud->line({tableLeft + 16.0f, ry}, {tableRight - 16.0f, ry}, 1.0f, vec4(0.5f, 0.7f, 1.0f, alpha));
+    };
     if (b.loading) {
-        ui.text({800.0f, ry + 60.0f}, "Chargement...", 24.0f, kQuiet);
+        ui.text({800.0f, rowTop + 2.0f * line}, "Chargement...", 24.0f, kQuiet);
     } else if (b.failed) {
-        ui.text({800.0f, ry + 60.0f}, "Classement injoignable", 24.0f, kMagenta);
+        ui.text({800.0f, rowTop + 2.0f * line}, "Classement injoignable", 24.0f, kMagenta);
     } else if (b.entries.empty()) {
-        ui.text({800.0f, ry + 60.0f}, "Personne encore : à vous de jouer", 24.0f, kQuiet);
+        ui.text({800.0f, rowTop + 2.0f * line}, "Personne encore : à vous de jouer", 24.0f, kQuiet);
     }
     bool meShown = false;
+    float ry = rowTop;
     for (size_t i = 0; i < b.entries.size() && i < 10; i++) {
         const bool me = b.hasMe && b.entries[i].position == b.me.position;
         meShown = meShown || me;
-        row(ry, b.entries[i], me ? kYellow : kWhite);
+        if (i > 0) rule(ry - line * 0.5f - 8.0f, 0.16f);
+        row(ry, b.entries[i], me);
         ry += line;
     }
     if (b.hasMe && !meShown) {
-        ui.text({800.0f, ry - 8.0f}, "...", 22.0f, kQuiet);
-        row(ry + line * 0.6f, b.me, kYellow);
+        // Sa propre place, sous un filet plus marqué : elle ne suit pas la dixième.
+        const float meY = rowTop + line * (kRows - 1);
+        rule(meY - line * 0.5f - 8.0f, 0.4f);
+        row(meY, b.me, true);
     }
 
-    const float bottom = 800.0f;
+    const float buttonY = panelBottom + kGap + 38.0f;
     if (!online.signedIn()) {
-        if (ui.button({590.0f, bottom}, {190.0f, 38.0f}, "Y FIGURER", true, kCyan)) {
+        if (ui.button({590.0f, buttonY}, {190.0f, 38.0f}, "Y FIGURER", true, kCyan)) {
             accountReturn = Screen::Board;
             go(Screen::Account);
         }
-        if (ui.button({1010.0f, bottom}, {190.0f, 38.0f}, "RETOUR", true, kQuiet) || ui.in.back) go(Screen::Main);
+        if (ui.button({1010.0f, buttonY}, {190.0f, 38.0f}, "RETOUR", true, kQuiet) || ui.in.back) go(Screen::Main);
     } else {
-        ui.text({800.0f, bottom - 58.0f}, "Comptent les courses solo à trois adversaires aux personnalités variées", 18.0f, kQuiet);
-        if (ui.button({800.0f, bottom}, {190.0f, 38.0f}, "RETOUR", true, kQuiet) || ui.in.back) go(Screen::Main);
+        if (ui.button({800.0f, buttonY}, {190.0f, 38.0f}, "RETOUR", true, kQuiet) || ui.in.back) go(Screen::Main);
     }
 }
 

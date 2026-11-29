@@ -290,11 +290,17 @@ func (s *Store) Songs(ctx context.Context, search string, sort SongSort, ascendi
 	pattern := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(search) + "%"
 	const from = ` FROM songs s JOIN runs r ON r.song_hash = s.hash JOIN players p ON p.id = r.player_id
 		WHERE s.builtin IS NULL AND p.banned = 0 AND s.title LIKE ? ESCAPE '\'`
-	var total int
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(DISTINCT s.hash)"+from, pattern).Scan(&total); err != nil {
+	// Total et page lus ensemble : ils concordent toujours.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT s.hash, s.title, s.duration, COUNT(DISTINCT r.player_id) AS players, MAX(r.created_at) AS last_run"+from+
+	defer tx.Rollback()
+	var total int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(DISTINCT s.hash)"+from, pattern).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT s.hash, s.title, s.duration, COUNT(DISTINCT r.player_id) AS players, MAX(r.created_at) AS last_run"+from+
 		" GROUP BY s.hash ORDER BY "+songOrder(sort, ascending)+" LIMIT ? OFFSET ?", pattern, limit, offset)
 	if err != nil {
 		return nil, 0, err

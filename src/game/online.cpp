@@ -127,7 +127,8 @@ void Online::init() {
         e.hash = list[i]["hash"].asString();
         e.title = list[i]["title"].asString();
         e.duration = static_cast<float>(list[i]["duration"].asNumber());
-        if (e.hash.size() == 64) mySongs_.push_back(std::move(e));
+        const bool known = std::any_of(mySongs_.begin(), mySongs_.end(), [&](const SongEntry& o) { return o.hash == e.hash; });
+        if (e.hash.size() == 64 && !known) mySongs_.push_back(std::move(e));
     }
     const std::vector<uint8_t> saved = loadFile(dir_ + "online.json");
     bool ok = false;
@@ -359,7 +360,9 @@ void Online::requestStats(const std::vector<std::string>& hashes) {
 }
 
 void Online::requestSongs(const std::string& search, const char* sort, bool ascending, int offset, int limit) {
+    const int previousTotal = songList_.search == search ? songList_.total : 0;
     songList_ = SongList{};
+    songList_.total = previousTotal; // jusqu'à la réponse : la pagination reste
     songList_.search = search;
     songList_.offset = offset;
     songList_.loading = true;

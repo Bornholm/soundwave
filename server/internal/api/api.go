@@ -373,13 +373,18 @@ func parseHash(r *http.Request) ([]byte, bool) {
 // plus) et ?offset= découpent la liste. Les morceaux livrés n'y sont pas, le
 // jeu les connaît.
 func (s *Server) listSongs(w http.ResponseWriter, r *http.Request) {
+	// Deux agrégations sur les courses à chaque appel : limité par adresse.
+	if !s.limits.allow("songs:"+s.clientIP(r), 120, time.Minute, s.now()) {
+		fail(w, http.StatusTooManyRequests, "rate_limited", "trop de demandes")
+		return
+	}
 	v := r.URL.Query()
 	search := strings.TrimSpace(v.Get("q"))
 	if utf8.RuneCountInString(search) > 80 {
 		search = string([]rune(search)[:80])
 	}
 	limit := min(max(atoi(v.Get("limit"), 10), 1), 20)
-	offset := max(atoi(v.Get("offset"), 0), 0)
+	offset := min(max(atoi(v.Get("offset"), 0), 0), 10000)
 	sort := store.SongSort(v.Get("sort"))
 	ascending := v.Get("order") == "asc"
 	songs, total, err := s.Store.Songs(r.Context(), search, sort, ascending, limit, offset)
@@ -402,6 +407,10 @@ func (s *Server) listSongs(w http.ResponseWriter, r *http.Request) {
 // morceaux donnés, 200 au plus : {"hashes": ["..."]}. Le jeu s'en sert pour
 // trier les morceaux livrés et les siens.
 func (s *Server) songStats(w http.ResponseWriter, r *http.Request) {
+	if !s.limits.allow("songs:"+s.clientIP(r), 120, time.Minute, s.now()) {
+		fail(w, http.StatusTooManyRequests, "rate_limited", "trop de demandes")
+		return
+	}
 	var body struct {
 		Hashes []string `json:"hashes"`
 	}

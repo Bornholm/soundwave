@@ -229,8 +229,9 @@ void App::publishLastRun() {
     if (!lastRun.partition.empty() && lastRun.fingerprint.empty()) lastRun.fingerprint = songs.ensureFingerprint();
     online.submit(lastRun.journal, lastRun.partition, lastRun.title, lastRun.fingerprint);
     if (!lastRun.partition.empty()) {
-        // Il rejoint « mes morceaux » de l'écran CLASSEMENT.
-        SongEntry mine = currentSong();
+        // Il rejoint « mes morceaux » de l'écran CLASSEMENT, tel qu'il était
+        // à l'arrivée : le joueur a pu changer de morceau depuis.
+        SongEntry mine = lastRun.song;
         mine.hash = Online::songHash(lastRun.partition);
         online.rememberSong(mine);
     }
@@ -805,6 +806,7 @@ void App::update(double time, float dt, const Controls& controls, const UiInput&
                         lastRun.partition = music::pack(sim::song(sim::kCustomTrack));
                         lastRun.title = songs.loadedTitle;
                         lastRun.fingerprint = songs.loadedFingerprint;
+                        lastRun.song = currentSong();
                     }
                     if (online.signedIn() && online.publish) publishLastRun();
                 }

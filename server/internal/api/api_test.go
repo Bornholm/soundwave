@@ -441,6 +441,64 @@ func TestCustomSongs(t *testing.T) {
 	}
 }
 
+// GET /v1/songs : bornes de la pagination, empreintes en hexadécimal, et
+// POST /v1/songs/stats sur des empreintes données.
+func TestListSongs(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "test.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	srv := httptest.NewServer((&Server{Store: db, Auth: fakeAuth{"a": "sub-a"}, Replayer: anyPartition{}}).Handler())
+	defer srv.Close()
+	a := &client{t: t, base: srv.URL}
+	var login struct {
+		Token string `json:"token"`
+	}
+	a.json("POST", "/v1/auth/token", map[string]string{"idToken": "a"}, &login)
+	a.token = login.Token
+	partition := []byte("partition perso")
+	sum := sha256.Sum256(partition)
+	hash := hex.EncodeToString(sum[:])
+	if code := a.json("PUT", "/v1/songs/"+hash+"/partition", songUpload{partition, fingerprint(9, 0), "Artiste - Titre"}, nil); code != 201 {
+		t.Fatalf("envoi du morceau : %d", code)
+	}
+	// Une course, écrite directement : le vérificateur factice n'en accepte pas.
+	if _, err := db.SubmitRun(ctx, store.Run{PlayerID: 1, SongHash: sum[:], Rules: 1, Difficulty: 2, Score: 100, Time: 60, Rank: 1, Racers: 4, Detail: "{}", Journal: []byte{0}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	type listing struct {
+		Songs []struct {
+			Hash    string `json:"hash"`
+			Title   string `json:"title"`
+			Players int    `json:"players"`
+			LastRun int64  `json:"lastRun"`
+		} `json:"songs"`
+		Total int `json:"total"`
+	}
+	var got listing
+	if code := a.do("GET", "/v1/songs?q="+strings.Repeat("x", 100)+"&limit=999&offset=-5", nil, &got); code != 200 || got.Total != 0 {
+		t.Errorf("recherche trop longue : %d %+v", code, got)
+	}
+	if code := a.do("GET", "/v1/songs?limit=999&offset=-5&sort=inconnu", nil, &got); code != 200 || got.Total != 1 || len(got.Songs) != 1 ||
+		got.Songs[0].Hash != hash || got.Songs[0].Title != "Artiste - Titre" || got.Songs[0].Players != 1 || got.Songs[0].LastRun == 0 {
+		t.Errorf("liste : %d %+v", code, got)
+	}
+	var stats struct {
+		Stats []struct {
+			Hash    string `json:"hash"`
+			Players int    `json:"players"`
+		} `json:"stats"`
+	}
+	if code := a.json("POST", "/v1/songs/stats", map[string]any{"hashes": []string{hash}}, &stats); code != 200 || len(stats.Stats) != 1 || stats.Stats[0].Players != 1 {
+		t.Errorf("statistiques : %d %+v", code, stats)
+	}
+	if code := a.json("POST", "/v1/songs/stats", map[string]any{"hashes": []string{"pas une empreinte"}}, nil); code != 400 {
+		t.Errorf("empreinte invalide : %d", code)
+	}
+}
+
 type fakeDiscoverer struct{ err error }
 
 func (f fakeDiscoverer) Discover(context.Context) (auth.Discovery, error) {
