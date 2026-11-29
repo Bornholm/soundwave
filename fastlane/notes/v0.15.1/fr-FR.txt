@@ -1,0 +1,3 @@
+• Classement en ligne, facultatif : les meilleurs pilotes de chaque morceau, par difficulté, vaisseau, pays ou continent, consultables sans compte.
+• Connexion avec Google pour y figurer. Le serveur rejoue chaque course pour vérifier le score.
+• Vos propres morceaux ont aussi leur classement : le jeu les reconnaît quel que soit leur format, et tout le monde court sur la même piste.
