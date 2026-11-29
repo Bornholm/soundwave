@@ -119,3 +119,35 @@ func TestGoogleRefresh(t *testing.T) {
 		t.Errorf("%d téléchargements, 2 attendus", fetches)
 	}
 }
+
+// Une clé apparue chez Google (rotation) : les requêtes qui arrivent pendant
+// le téléchargement l'attendent au lieu de la refuser.
+func TestGoogleConcurrentRotation(t *testing.T) {
+	key, _ := rsa.GenerateKey(rand.Reader, 2048)
+	b64 := base64.RawURLEncoding.EncodeToString
+	release := make(chan struct{})
+	certs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release
+		w.Header().Set("Cache-Control", "max-age=600")
+		json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{{
+			"kid": "neuve", "kty": "RSA", "n": b64(key.N.Bytes()), "e": b64(big.NewInt(int64(key.E)).Bytes()),
+		}}})
+	}))
+	defer certs.Close()
+	g := &Google{Audiences: []string{"web"}, CertsURL: certs.URL}
+	ctx := context.Background()
+	errs := make(chan error, 4)
+	for i := 0; i < 4; i++ {
+		go func() {
+			_, err := g.key(ctx, "neuve")
+			errs <- err
+		}()
+	}
+	time.Sleep(100 * time.Millisecond) // les quatre sont lancées, une télécharge
+	close(release)
+	for i := 0; i < 4; i++ {
+		if err := <-errs; err != nil {
+			t.Errorf("clé fraîchement publiée refusée : %v", err)
+		}
+	}
+}

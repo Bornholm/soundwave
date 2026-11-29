@@ -420,9 +420,13 @@ func (s *Server) postRun(w http.ResponseWriter, r *http.Request, p store.Player)
 		return
 	}
 	response := map[string]any{"result": result, "best": best}
-	q := store.BoardQuery{SongHash: song.Hash, Rules: result.Rules, Difficulty: result.Difficulty, Ship: -1}
-	if e, err := s.Store.BoardEntry(r.Context(), q, p.ID); err == nil {
-		response["position"] = e.Position
+	// La place au classement mondial n'est calculée que si la course bat le
+	// record du joueur : sinon elle n'a pas changé.
+	if best {
+		q := store.BoardQuery{SongHash: song.Hash, Rules: result.Rules, Difficulty: result.Difficulty, Ship: -1}
+		if e, err := s.Store.BoardEntry(r.Context(), q, p.ID); err == nil {
+			response["position"] = e.Position
+		}
 	}
 	writeJSON(w, http.StatusOK, response)
 }
@@ -600,6 +604,15 @@ func (l *limiter) allow(key string, limit int, period time.Duration, now time.Ti
 	return w.count <= limit
 }
 
+func (s *Server) trusted(a netip.Addr) bool {
+	for _, p := range s.TrustedProxies {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
 // clientIP renvoie l'adresse du client. X-Forwarded-For n'est cru que si la
 // connexion vient d'un proxy de confiance : sinon n'importe qui choisirait sa
 // clé de limite de débit à chaque requête.
@@ -609,17 +622,21 @@ func (s *Server) clientIP(r *http.Request) string {
 		return r.RemoteAddr
 	}
 	addr := remote.Addr().Unmap()
-	trusted := false
-	for _, p := range s.TrustedProxies {
-		trusted = trusted || p.Contains(addr)
+	trusted := s.trusted(addr)
+	if !trusted {
+		return addr.String()
 	}
-	if trusted {
-		// Le proxy ajoute l'adresse qu'il a vue en dernier.
-		if f := r.Header.Get("X-Forwarded-For"); f != "" {
-			parts := strings.Split(f, ",")
-			if a, err := netip.ParseAddr(strings.TrimSpace(parts[len(parts)-1])); err == nil {
-				return a.Unmap().String()
-			}
+	// Chaque proxy ajoute l'adresse qu'il a vue : de droite à gauche, la
+	// première qui n'est pas un proxy de confiance est celle du client.
+	parts := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	for i := len(parts) - 1; i >= 0; i-- {
+		a, err := netip.ParseAddr(strings.TrimSpace(parts[i]))
+		if err != nil {
+			break
+		}
+		a = a.Unmap()
+		if !s.trusted(a) {
+			return a.String()
 		}
 	}
 	return addr.String()

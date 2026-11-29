@@ -280,6 +280,12 @@ func TestClientIP(t *testing.T) {
 	if got := s.clientIP(req); got != "198.51.100.7" {
 		t.Errorf("derrière le proxy : %s", got)
 	}
+	// Deux proxys de confiance en cascade : le client reste celui de gauche.
+	req.Header.Set("X-Forwarded-For", "198.51.100.7, 172.18.0.5")
+	if got := s.clientIP(req); got != "198.51.100.7" {
+		t.Errorf("proxys en cascade : %s", got)
+	}
+	req.Header.Set("X-Forwarded-For", "203.0.113.9, 198.51.100.7")
 	req.RemoteAddr = "203.0.113.50:5555"
 	if got := s.clientIP(req); got != "203.0.113.50" {
 		t.Errorf("connexion directe, en-tête forgé : %s", got)

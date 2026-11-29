@@ -51,6 +51,7 @@ type Google struct {
 	expires   time.Time
 	lastFetch time.Time
 	fetching  chan struct{} // fermé à la fin du téléchargement en cours
+	fetchErr  error         // échec du dernier téléchargement, nil s'il a réussi
 }
 
 func (g *Google) Verify(ctx context.Context, token string) (Identity, error) {
@@ -114,9 +115,9 @@ func (g *Google) now() time.Time {
 const minRefresh = time.Minute
 
 // key renvoie la clé publique désignée. Les clés sont rechargées quand elles
-// ont expiré, ou qu'une clé inconnue apparaît (rotation), hors du verrou et
-// une seule fois pour toutes les requêtes qui attendent. Si Google ne répond
-// pas, les clés déjà connues restent servies.
+// ont expiré, ou qu'une clé inconnue apparaît (rotation), hors du verrou ; les
+// requêtes qui arrivent pendant le téléchargement attendent son résultat. Si
+// Google ne répond pas, les clés déjà connues restent servies.
 func (g *Google) key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
 	g.mu.Lock()
 	k, known := g.keys[kid]
@@ -125,16 +126,9 @@ func (g *Google) key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
 		g.mu.Unlock()
 		return k, nil
 	}
-	if !g.lastFetch.IsZero() && now.Sub(g.lastFetch) < minRefresh {
-		g.mu.Unlock()
-		if known {
-			return k, nil
-		}
-		return nil, fmt.Errorf("%w : clé inconnue", ErrInvalidToken)
-	}
-	var fetchErr error
+	// Un téléchargement est en cours : on attend son résultat, plutôt que de
+	// refuser une clé qu'il est peut-être en train d'apporter.
 	if g.fetching != nil {
-		// Un autre appel télécharge déjà : on attend son résultat.
 		done := g.fetching
 		g.mu.Unlock()
 		select {
@@ -142,37 +136,46 @@ func (g *Google) key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
-	} else {
-		done := make(chan struct{})
-		g.fetching = done
-		g.lastFetch = now
-		g.mu.Unlock()
-		// Indépendant de la requête qui l'a déclenché : d'autres l'attendent.
-		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		keys, expires, err := g.fetch(fetchCtx)
-		cancel()
-		g.mu.Lock()
-		if err == nil {
-			g.keys, g.expires = keys, expires
-		} else {
-			fetchErr = err
-			slog.WarnContext(ctx, "clés de Google indisponibles, celles en cache restent servies", slog.Any("error", err))
-		}
-		g.fetching = nil
-		close(done)
-		g.mu.Unlock()
+		return g.cached(kid)
 	}
-	g.mu.Lock()
-	k, known = g.keys[kid]
+	if !g.lastFetch.IsZero() && now.Sub(g.lastFetch) < minRefresh {
+		g.mu.Unlock()
+		return g.cached(kid)
+	}
+	done := make(chan struct{})
+	g.fetching = done
+	g.lastFetch = now
 	g.mu.Unlock()
-	switch {
-	case known:
-		return k, nil
-	case fetchErr != nil:
-		return nil, fetchErr
-	default:
-		return nil, fmt.Errorf("%w : clé inconnue", ErrInvalidToken)
+	// Indépendant de la requête qui l'a déclenché : d'autres l'attendent.
+	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	keys, expires, err := g.fetch(fetchCtx)
+	cancel()
+	g.mu.Lock()
+	if err == nil {
+		g.keys, g.expires = keys, expires
+	} else {
+		slog.WarnContext(ctx, "clés de Google indisponibles, celles en cache restent servies", slog.Any("error", err))
 	}
+	g.fetchErr = err
+	g.fetching = nil
+	close(done)
+	g.mu.Unlock()
+	return g.cached(kid)
+}
+
+// cached renvoie une clé déjà connue. Une clé inconnue est un jeton invalide,
+// sauf si le dernier téléchargement a échoué : c'est alors une panne, que le
+// serveur doit signaler comme telle et non comme un refus.
+func (g *Google) cached(kid string) (*rsa.PublicKey, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if k, ok := g.keys[kid]; ok {
+		return k, nil
+	}
+	if g.fetchErr != nil {
+		return nil, g.fetchErr
+	}
+	return nil, fmt.Errorf("%w : clé inconnue", ErrInvalidToken)
 }
 
 func (g *Google) fetch(ctx context.Context) (map[string]*rsa.PublicKey, time.Time, error) {

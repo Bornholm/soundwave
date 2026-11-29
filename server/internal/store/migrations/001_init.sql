@@ -6,9 +6,6 @@ CREATE TABLE players (
     country TEXT NOT NULL DEFAULT '',
     continent TEXT NOT NULL DEFAULT '',
     banned INTEGER NOT NULL DEFAULT 0,
-    -- Code secret, montré au seul joueur dans le jeu : il suffit, avec le
-    -- pseudo, à supprimer le compte depuis la page web.
-    deletion_code TEXT NOT NULL,
     created_at INTEGER NOT NULL
 );
 

@@ -54,11 +54,17 @@ func run() error {
 	verifier := verify.Verifier{Binary: conf.Verifier, Slots: make(chan struct{}, max(conf.VerifyConcurrency, 1))}
 	var proxies []netip.Prefix
 	for _, cidr := range conf.TrustedProxies {
+		if strings.TrimSpace(cidr) == "" {
+			continue
+		}
 		p, err := netip.ParsePrefix(strings.TrimSpace(cidr))
 		if err != nil {
 			return fmt.Errorf("SW_TRUSTED_PROXIES : %w", err)
 		}
 		proxies = append(proxies, p)
+	}
+	if len(proxies) == 0 {
+		slog.Warn("SW_TRUSTED_PROXIES vide : X-Forwarded-For est ignoré. Derrière un proxy, toutes les requêtes partageraient ses limites de débit")
 	}
 	partitionDuration := func(p []byte) (float64, error) {
 		info, err := verifier.Partition(ctx, p)

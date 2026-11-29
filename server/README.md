@@ -21,7 +21,7 @@ make test
 | `SW_VERIFIER` | vérificateur du jeu |
 | `SW_PARTITIONS` | partitions des morceaux livrés (`assets/partitions`) |
 | `SW_GOOGLE_CLIENT_IDS` | identifiants OAuth acceptés, séparés par des virgules : client Web (Android) et client Bureau (Windows, Linux) |
-| `SW_TRUSTED_PROXIES` | proxys dont `X-Forwarded-For` est cru, en CIDR ; vide, l'adresse de la connexion |
+| `SW_TRUSTED_PROXIES` | proxys dont `X-Forwarded-For` est cru, en CIDR. À renseigner derrière un proxy, sans quoi toutes les requêtes partagent ses limites de débit ; `setup.sh` met celui de Dokku |
 | `SW_VERIFY_CONCURRENCY` | courses rejouées en même temps, au plus (4) |
 | `SW_ADMIN_TOKEN` | jeton des requêtes d'administration |
 | `SW_LOG_LEVEL` | -4 debug, 0 info |
