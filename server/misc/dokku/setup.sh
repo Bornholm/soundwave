@@ -17,8 +17,8 @@ APP=${APP:-soundwave}
 DOMAIN=${DOMAIN:?définissez DOMAIN}
 STORAGE=${STORAGE:-/var/lib/dokku/data/storage/$APP}
 if [ -z "${OIDC_CLIENT_IDS:-}${OIDC_DESKTOP_CLIENT_ID:-}" ]; then
-	echo "Définissez OIDC_CLIENT_IDS ou OIDC_DESKTOP_CLIENT_ID : sans client, aucune connexion" >&2
-	exit 1
+	echo "Sans OIDC_CLIENT_IDS ni OIDC_DESKTOP_CLIENT_ID, les classements restent consultables mais la connexion est fermée." >&2
+	echo "Pour l'ouvrir plus tard : dokku config:set $APP SW_OIDC_CLIENT_IDS=... SW_OIDC_DESKTOP_CLIENT_ID=... SW_OIDC_DESKTOP_CLIENT_SECRET=..." >&2
 fi
 
 dokku apps:exists "$APP" 2>/dev/null || dokku apps:create "$APP"

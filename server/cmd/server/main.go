@@ -42,7 +42,9 @@ func run() error {
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.Level(conf.LogLevel)})))
 	slog.Info("démarrage du serveur du classement", slog.String("version", version))
 	if len(conf.OIDCClientIDs) == 0 && conf.OIDCDesktopClientID == "" {
-		return errors.New("SW_OIDC_CLIENT_IDS et SW_OIDC_DESKTOP_CLIENT_ID sont vides : aucune connexion ne serait acceptée")
+		// Les classements restent consultables ; la connexion s'ouvrira dès
+		// qu'un client sera configuré.
+		slog.Warn("SW_OIDC_CLIENT_IDS et SW_OIDC_DESKTOP_CLIENT_ID sont vides : aucune connexion n'est acceptée")
 	}
 
 	db, err := store.Open(ctx, conf.Database)
