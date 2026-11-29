@@ -163,7 +163,7 @@ void App::drawAccount() {
         ui.text({800.0f, 236.0f}, "Connecté, vos courses solo rejoignent le classement mondial.", 22.0f, kDim);
         // Le fournisseur et son client viennent du serveur.
         const Online::AuthConfig& config = online.authConfig();
-        const bool ready = config.state == Online::AuthConfig::Ready && config.desktop && SignIn::supported();
+        const bool ready = config.state == Online::AuthConfig::Ready && config.signIn.usable();
         std::snprintf(buf, sizeof(buf), tr("SE CONNECTER AVEC %s"), config.name.empty() ? "..." : config.name.c_str());
         for (char* c = buf; *c; c++) *c = static_cast<char>(std::toupper(static_cast<unsigned char>(*c)));
         if (ui.button({800.0f, 340.0f}, {340.0f, 44.0f}, signingIn ? "CONNEXION..." : buf, ready && !signingIn, kCyan))
@@ -174,8 +174,10 @@ void App::drawAccount() {
             ui.text({800.0f, 410.0f}, "Serveur injoignable", 20.0f, kQuiet);
         else if (!ready)
             ui.text({800.0f, 410.0f}, "Connexion indisponible pour l'instant", 20.0f, kQuiet);
+#if !defined(__ANDROID__)
         else if (signIn.busy())
             ui.text({800.0f, 410.0f}, "Terminez la connexion dans votre navigateur", 20.0f, kQuiet);
+#endif
         const std::string& error = !signInError.empty() ? signInError : online.lastError();
         if (!error.empty() && !signingIn) ui.text({800.0f, 446.0f}, tr(error.c_str()), 20.0f, kMagenta);
         if (ui.selector({800.0f, 520.0f}, kHalf, "À L'ARRIVÉE", online.hideInvite ? "Ne rien proposer" : "Proposer de publier") != 0) {

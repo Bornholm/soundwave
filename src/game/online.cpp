@@ -295,6 +295,7 @@ void Online::requestAuthConfig() {
         authConfig_.signIn.clientId = d["clientId"].asString();
         if (!d["scope"].asString().empty()) authConfig_.signIn.scope = d["scope"].asString();
         authConfig_.androidClientId = j["android"]["serverClientId"].asString();
+        authConfig_.signIn.serverClientId = authConfig_.androidClientId;
     });
 }
 

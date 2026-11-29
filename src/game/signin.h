@@ -21,16 +21,20 @@ struct SignInConfig {
     std::string authorizationEndpoint; // page de connexion du fournisseur
     std::string clientId;
     std::string scope = "openid";
+    // Android : client « Web » que demande le Credential Manager de Google.
+    std::string serverClientId;
+
+    // La connexion est possible avec cette configuration, sur cette plateforme.
+    bool usable() const;
 };
 
 // Connexion à un fournisseur OpenID Connect (Google par défaut). Sous Windows
 // et Linux : le navigateur du système, et le code d'autorisation reçu sur un
 // port local, avec PKCE. C'est le serveur qui échange ce code, avec le secret
-// du client.
+// du client. Sous Android : le Credential Manager de Google, qui rend
+// directement un jeton d'identité.
 class SignIn {
   public:
-    // Une connexion de bureau est possible sur cette plateforme.
-    static bool supported();
 
     // Ouvre la page de connexion. Fil principal.
     void start(const SignInConfig& config);
@@ -48,6 +52,14 @@ class SignIn {
         SignInResult result;
     };
     std::shared_ptr<Shared> shared_ = std::make_shared<Shared>();
+
+  public:
+    // Android : résultat rendu par le Credential Manager, depuis Java.
+    static void deliver(const SignInResult& result);
+
+  private:
+    static std::weak_ptr<Shared> waiting_;
+    static std::mutex waitingMutex_;
 };
 
 } // namespace game

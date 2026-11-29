@@ -28,6 +28,7 @@ const Entry kEntries[] = {
     {"CONNEXION...", "SIGNING IN...", "CONECTANDO..."},
     {"SE CONNECTER AVEC %s", "SIGN IN WITH %s", "INICIAR SESIÓN CON %s"},
     {"Connexion indisponible pour l'instant", "Sign-in unavailable for now", "Inicio de sesión no disponible por ahora"},
+    {"Aucun compte Google sur cet appareil", "No Google account on this device", "No hay ninguna cuenta de Google en este dispositivo"},
     {"Terminez la connexion dans votre navigateur", "Finish signing in in your browser", "Termina el inicio de sesión en tu navegador"},
     {"À L'ARRIVÉE", "AT THE FINISH", "EN LA META"},
     {"Ne rien proposer", "Offer nothing", "No proponer nada"},

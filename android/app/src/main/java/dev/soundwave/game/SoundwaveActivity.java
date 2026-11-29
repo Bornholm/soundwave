@@ -12,6 +12,19 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 
+import androidx.credentials.Credential;
+import androidx.credentials.CredentialManager;
+import androidx.credentials.CredentialManagerCallback;
+import androidx.credentials.CustomCredential;
+import androidx.credentials.GetCredentialRequest;
+import androidx.credentials.GetCredentialResponse;
+import androidx.credentials.exceptions.GetCredentialCancellationException;
+import androidx.credentials.exceptions.GetCredentialException;
+import androidx.credentials.exceptions.NoCredentialException;
+
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
+
 import org.libsdl.app.SDLActivity;
 
 /** Activité unique du jeu. Tout le reste est en C++, chargé par SDL. */
@@ -39,6 +52,50 @@ public class SoundwaveActivity extends SDLActivity {
         multicastLock.setReferenceCounted(false);
         multicastLock.acquire();
     }
+
+    /**
+     * Appelé depuis le C++ : connexion Google au classement en ligne, par le
+     * Credential Manager. `serverClientId` est le client « Web » que le
+     * serveur du classement indique. Le jeton d'identité, ou la cause d'un
+     * échec, revient par signInResult.
+     */
+    public void googleSignIn(String serverClientId) {
+        runOnUiThread(() -> {
+            GetSignInWithGoogleOption option = new GetSignInWithGoogleOption.Builder(serverClientId).build();
+            GetCredentialRequest request = new GetCredentialRequest.Builder().addCredentialOption(option).build();
+            CredentialManager.create(this).getCredentialAsync(this, request, null, getMainExecutor(),
+                new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
+                    @Override
+                    public void onResult(GetCredentialResponse response) {
+                        Credential credential = response.getCredential();
+                        if (credential instanceof CustomCredential
+                                && GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL.equals(credential.getType())) {
+                            try {
+                                signInResult(GoogleIdTokenCredential.createFrom(credential.getData()).getIdToken(), "");
+                                return;
+                            } catch (Exception e) {
+                                android.util.Log.w("Soundwave", "Jeton Google illisible", e);
+                            }
+                        }
+                        signInResult("", "Réponse inattendue");
+                    }
+
+                    @Override
+                    public void onError(GetCredentialException e) {
+                        android.util.Log.w("Soundwave", "Connexion Google : " + e.getType(), e);
+                        if (e instanceof GetCredentialCancellationException) {
+                            signInResult("", "Connexion annulée");
+                        } else if (e instanceof NoCredentialException) {
+                            signInResult("", "Aucun compte Google sur cet appareil");
+                        } else {
+                            signInResult("", "Connexion refusée");
+                        }
+                    }
+                });
+        });
+    }
+
+    private static native void signInResult(String idToken, String error);
 
     /**
      * Appelé depuis le C++ : nom de fichier d'un document choisi dans le

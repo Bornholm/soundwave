@@ -7,6 +7,10 @@
 
 #include <SDL3/SDL.h>
 
+#if defined(__ANDROID__)
+#include <jni.h>
+#endif
+
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -95,12 +99,30 @@ void reply(int client, const char* message) {
 
 } // namespace
 
-bool SignIn::supported() {
+bool SignInConfig::usable() const {
 #if defined(__ANDROID__)
-    return false; // à venir : Credential Manager de Google
+    return !serverClientId.empty();
 #else
-    return true;
+    return !authorizationEndpoint.empty() && !clientId.empty();
 #endif
+}
+
+std::weak_ptr<SignIn::Shared> SignIn::waiting_;
+std::mutex SignIn::waitingMutex_;
+
+void SignIn::deliver(const SignInResult& result) {
+    std::shared_ptr<Shared> shared;
+    {
+        std::lock_guard<std::mutex> lock(waitingMutex_);
+        shared = waiting_.lock();
+        waiting_.reset();
+    }
+    if (!shared) return;
+    std::lock_guard<std::mutex> lock(shared->mutex);
+    shared->running = false;
+    if (shared->cancelled) return; // le joueur a quitté l'écran entre-temps
+    shared->done = true;
+    shared->result = result;
 }
 
 bool SignIn::busy() const {
@@ -122,7 +144,41 @@ bool SignIn::take(SignInResult& result) {
 }
 
 void SignIn::start(const SignInConfig& config) {
-    if (!supported() || busy() || config.authorizationEndpoint.empty() || config.clientId.empty()) return;
+    if (!config.usable() || busy()) return;
+#if defined(__ANDROID__)
+    {
+        std::lock_guard<std::mutex> lock(shared_->mutex);
+        shared_->running = true;
+        shared_->done = false;
+        shared_->cancelled = false;
+    }
+    {
+        std::lock_guard<std::mutex> lock(waitingMutex_);
+        waiting_ = shared_;
+    }
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    jobject activity = static_cast<jobject>(SDL_GetAndroidActivity());
+    bool called = false;
+    if (env && activity) {
+        jclass cls = env->GetObjectClass(activity);
+        jmethodID method = env->GetMethodID(cls, "googleSignIn", "(Ljava/lang/String;)V");
+        if (method) {
+            jstring id = env->NewStringUTF(config.serverClientId.c_str());
+            env->CallVoidMethod(activity, method, id);
+            env->DeleteLocalRef(id);
+            called = !env->ExceptionCheck();
+        }
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->DeleteLocalRef(cls);
+        env->DeleteLocalRef(activity);
+    }
+    if (!called) {
+        SignInResult failed;
+        failed.error = "Connexion indisponible pour l'instant";
+        deliver(failed);
+    }
+    return;
+#endif
     // Port local choisi par le système, sur l'interface de bouclage seulement.
     const int listener = net::sock::open(SOCK_STREAM);
     sockaddr_in addr{};
@@ -229,3 +285,22 @@ void SignIn::start(const SignInConfig& config) {
 }
 
 } // namespace game
+
+#if defined(__ANDROID__)
+// Rappel de SoundwaveActivity.googleSignIn, sur le fil principal d'Android.
+extern "C" JNIEXPORT void JNICALL Java_dev_soundwave_game_SoundwaveActivity_signInResult(JNIEnv* env, jclass, jstring idToken,
+                                                                                        jstring error) {
+    auto text = [env](jstring s) {
+        std::string out;
+        if (const char* chars = s ? env->GetStringUTFChars(s, nullptr) : nullptr) {
+            out = chars;
+            env->ReleaseStringUTFChars(s, chars);
+        }
+        return out;
+    };
+    game::SignInResult result;
+    result.idToken = text(idToken);
+    result.error = text(error);
+    game::SignIn::deliver(result);
+}
+#endif
