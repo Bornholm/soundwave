@@ -179,6 +179,10 @@ void SignIn::start(const SignInConfig& config) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
                 continue;
             }
+            // Non bloquante elle aussi : un client local qui se tait (une
+            // préconnexion du navigateur) ne doit pas bloquer la lecture
+            // au-delà de son délai.
+            net::sock::setNonBlocking(client);
             // La requête du navigateur : sa première ligne porte le code.
             std::string request;
             char chunk[2048];

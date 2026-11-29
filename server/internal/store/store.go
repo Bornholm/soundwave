@@ -224,10 +224,11 @@ func (s *Store) AddSong(ctx context.Context, song Song, partition []byte, create
 }
 
 // SongsNear renvoie les morceaux du joueur, avec leur empreinte, dont la durée
-// est à moins de `tolerance` secondes de `duration`.
-func (s *Store) SongsNear(ctx context.Context, duration, tolerance float64) ([]Song, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT hash, title, duration, fingerprint FROM songs WHERE fingerprint IS NOT NULL AND duration BETWEEN ? AND ?",
-		duration-tolerance, duration+tolerance)
+// est à moins de `tolerance` secondes de `duration`, les plus proches d'abord
+// et au plus `limit` : le coût d'une reconnaissance reste borné.
+func (s *Store) SongsNear(ctx context.Context, duration, tolerance float64, limit int) ([]Song, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT hash, title, duration, fingerprint FROM songs WHERE fingerprint IS NOT NULL AND duration BETWEEN ? AND ? ORDER BY abs(duration - ?) LIMIT ?",
+		duration-tolerance, duration+tolerance, duration, limit)
 	if err != nil {
 		return nil, err
 	}

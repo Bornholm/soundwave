@@ -411,10 +411,14 @@ func songTitle(title string) string {
 	return title
 }
 
+// Morceaux comparés au plus par reconnaissance : environ 200 000 opérations
+// chacun, soit quelques dizaines de millisecondes en tout.
+const maxCandidates = 500
+
 // reference cherche un morceau du joueur déjà connu dont l'empreinte est
-// celle-ci. Appelée sous songMu.
+// celle-ci.
 func (s *Server) reference(ctx context.Context, fingerprint []uint32, duration float64) (store.Song, bool, error) {
-	near, err := s.Store.SongsNear(ctx, duration, match.DurationTolerance)
+	near, err := s.Store.SongsNear(ctx, duration, match.DurationTolerance, maxCandidates)
 	if err != nil {
 		return store.Song{}, false, err
 	}
@@ -529,9 +533,8 @@ func (s *Server) matchSong(w http.ResponseWriter, r *http.Request, p store.Playe
 		fail(w, http.StatusBadRequest, "bad_fingerprint", err.Error())
 		return
 	}
-	s.songMu.Lock()
+	// Simple lecture : pas besoin du verrou, qui ne protège que les ajouts.
 	ref, found, err := s.reference(r.Context(), fingerprint, body.Duration)
-	s.songMu.Unlock()
 	if err != nil {
 		internal(w, r, err)
 		return
