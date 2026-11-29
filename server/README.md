@@ -70,6 +70,8 @@ Deux empreintes désignent le même morceau quand moins de 20 % de leurs bits di
 
 Le titre vient des seules étiquettes du fichier, jamais de son nom, qui peut contenir n'importe quoi de personnel ; vide s'il n'y en a pas. L'audio ne quitte jamais l'appareil. L'empreinte, qui dit ce qu'écoute le joueur, ne part que s'il est connecté et publie ses courses. `build/analyze morceau.mp3 --fingerprint empreinte.bin` la calcule comme le jeu.
 
+Une reconnaissance compare au plus les 500 morceaux de durée la plus proche (`maxCandidates`), pour borner son coût. Au-delà de 500 morceaux à 7 secondes près, un morceau connu pourrait ne pas être comparé et recevoir une seconde référence ; il faudrait alors indexer les empreintes.
+
 Le serveur n'a pas le son : il contrôle la partition, pas son lien avec l'empreinte. Un joueur malveillant pourrait associer la partition d'un morceau à l'empreinte d'un autre, qui recevrait alors une mauvaise référence. Le premier envoi fait foi ; une référence erronée se retire avec `DELETE /v1/admin/songs/{hash}`, et le prochain envoi honnête la remplace.
 
 ## Déployer sur Dokku

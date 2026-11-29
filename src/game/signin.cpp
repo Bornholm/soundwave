@@ -133,6 +133,11 @@ bool SignIn::busy() const {
 void SignIn::cancel() {
     std::lock_guard<std::mutex> lock(shared_->mutex);
     shared_->cancelled = true;
+#if defined(__ANDROID__)
+    // Pas de fil à attendre : le Credential Manager peut ne jamais rappeler
+    // (activité détruite pendant sa fenêtre). Son rappel tardif sera ignoré.
+    shared_->running = false;
+#endif
 }
 
 bool SignIn::take(SignInResult& result) {

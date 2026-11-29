@@ -58,6 +58,8 @@ class SignIn {
     static void deliver(const SignInResult& result);
 
   private:
+    // Une seule connexion Android à la fois, dans un seul SignIn : celui de
+    // l'application.
     static std::weak_ptr<Shared> waiting_;
     static std::mutex waitingMutex_;
 };

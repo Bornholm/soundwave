@@ -430,6 +430,9 @@ func (s *Server) reference(ctx context.Context, fingerprint []uint32, duration f
 		}
 		if d := match.Distance(fingerprint, other); d < best {
 			best, found = d, song
+			if d < match.Threshold/4 {
+				break // reconnu sans ambiguïté : inutile de comparer le reste
+			}
 		}
 	}
 	return found, best < match.Threshold, nil

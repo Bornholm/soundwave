@@ -184,10 +184,12 @@ void App::drawAccount() {
             online.hideInvite = !online.hideInvite;
             online.saveSettings();
         }
-        if (ui.button({800.0f, 640.0f}, {400.0f, 40.0f}, "RETOUR", !signingIn, kQuiet) || (ui.in.back && !signingIn)) {
+        // RETOUR toujours possible : il abandonne une connexion en cours,
+        // qui pourrait ne jamais aboutir.
+        if (ui.button({800.0f, 640.0f}, {400.0f, 40.0f}, "RETOUR", true, kQuiet) || ui.in.back) {
+            if (signIn.busy()) signIn.cancel();
             go(accountReturn);
         }
-        if (ui.in.back && signIn.busy()) signIn.cancel();
         return;
     }
 
