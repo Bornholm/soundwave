@@ -42,12 +42,14 @@ Les requêtes du joueur portent `Authorization: Bearer <jeton de session>`. Les 
 | `GET /v1/me` | le joueur : `{id, name, country, continent, deletionCode}` ; le code de suppression n'est montré qu'à lui |
 | `PATCH /v1/me` | `{"name": "...", "country": "FR"}`, l'un ou l'autre ; pays vide pour l'effacer |
 | `DELETE /v1/me` | efface le compte, ses sessions et ses courses |
+| `GET /v1/songs` | les morceaux perso courus au moins une fois : `q` (recherche dans le titre), `sort` (`players` par défaut, `title`, `duration`, `recent`), `order` (`asc` ou `desc`), `limit` (20 au plus), `offset` (10 000 au plus). Réponse : `{songs: [{hash, title, duration, players, lastRun}], total}`. 120 demandes par minute et par adresse, avec la suivante |
+| `POST /v1/songs/stats` | `{hashes}`, 200 au plus, morceaux livrés compris : `{stats: [{hash, players, lastRun}]}`, sans les morceaux jamais courus |
 | `GET /v1/songs/{hash}` | un morceau connu : `{builtin, title, duration}` |
 | `GET /v1/songs/{hash}/partition` | sa partition |
 | `POST /v1/songs/match` | `{fingerprint, duration}` : partition de référence d'un morceau perso, reconnu par son empreinte acoustique, `{hash, title, duration}` ou 404. Joueurs connectés seulement |
 | `PUT /v1/songs/{hash}/partition` | `{partition, fingerprint, title}` : enregistre un morceau perso, partition contrôlée par le vérificateur. 409 `reference_exists` avec la `reference` si l'empreinte désigne un morceau déjà connu |
 | `POST /v1/runs` | le journal d'une course, en binaire ; en-têtes facultatifs `X-Soundwave-Platform` et `X-Soundwave-Version`. Réponse : `{result, best, position}` ; 409 `unknown_song` si la partition manque ; 422 `unranked` hors configuration standard (trois adversaires aux personnalités variées, départ arrêté), 422 `rejected` si le vérificateur refuse le journal |
-| `GET /v1/boards/{hash}` | un classement : `rules`, `difficulty` (2 par défaut), `ship` (-1 : tous), `country` ou `continent`, `limit`, `offset`. Réponse : `{entries, me}` |
+| `GET /v1/boards/{hash}` | un classement : `rules`, `difficulty` (2 par défaut), `ship` (-1 : tous), `country` ou `continent`, `limit`, `offset`. Réponse : `{entries, me, total}`, `me` étant la place du joueur connecté où qu'elle soit. 240 demandes par minute et par adresse |
 | `DELETE /v1/admin/runs/{id}` | administration : retire une course |
 | `PATCH /v1/admin/songs/{hash}` | administration : `{title}`, renomme un morceau perso |
 | `DELETE /v1/admin/songs/{hash}` | administration : retire un morceau perso et ses courses |

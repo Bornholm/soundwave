@@ -404,8 +404,12 @@ void App::drawBoardSongs() {
         }
         // Pilotes et dernière course : demandés au serveur à l'ouverture de
         // l'onglet, puis triés ici.
-        if (pickStatsTab != pickTab) {
+        // Redemandées si la liste change, ou cinq secondes après un échec.
+        if (online.statsFailed() && now - pickStatsAt > 5.0) pickStatsTab = -1;
+        if (pickStatsTab != pickTab || pickStatsCount != list.size()) {
             pickStatsTab = pickTab;
+            pickStatsCount = list.size();
+            pickStatsAt = now;
             std::vector<std::string> hashes;
             for (const SongEntry& e : list) hashes.push_back(e.hash);
             online.requestStats(hashes);
@@ -647,6 +651,8 @@ void App::drawBoard() {
     // RETOUR. Les éléments se répartissent sur la largeur de la table.
     const float buttonY = panelBottom + kGap + 40.0f;
     const int pages = std::max(1, (b.total + 9) / 10);
+    // Le classement a pu rétrécir : la page reste dans ses bornes.
+    if (!b.loading && !b.failed && boardPage > pages - 1) boardPage = pages - 1;
     const bool paged = pages > 1 && !b.failed;
     const bool invite = !online.signedIn();
     const float edgeLeft = tableLeft + 190.0f, edgeRight = tableRight - 190.0f;

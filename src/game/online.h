@@ -134,6 +134,8 @@ class Online {
     void requestStats(const std::vector<std::string>& hashes);
     // Statistiques reçues, par empreinte.
     const std::map<std::string, SongEntry>& stats() const { return stats_; }
+    // La dernière demande de statistiques a échoué.
+    bool statsFailed() const { return statsFailed_; }
 
     // Morceaux du joueur qu'il a publiés ou dont il a reçu la partition de
     // référence, gardés sur l'appareil, du plus récent au plus ancien.
@@ -190,6 +192,7 @@ class Online {
     SongReference reference_;
     SongList songList_;
     std::map<std::string, SongEntry> stats_;
+    bool statsFailed_ = false;
     int songSerial_ = 0;
     std::vector<SongEntry> mySongs_;
     void saveMySongs() const;

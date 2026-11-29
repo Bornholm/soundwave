@@ -313,7 +313,13 @@ void Online::requestAuthConfig() {
 
 void Online::requestBoard(const BoardQuery& query) {
     if (board_.query == query && board_.loading) return;
+    // Même classement, autre page : le total reste, la pagination ne
+    // disparaît pas pendant le chargement.
+    BoardQuery same = board_.query;
+    same.offset = query.offset;
+    const int total = same == query ? board_.total : 0;
     board_ = BoardView{};
+    board_.total = total;
     board_.query = query;
     board_.loading = true;
     const int serial = ++boardSerial_;
@@ -349,8 +355,14 @@ void Online::requestStats(const std::vector<std::string>& hashes) {
     core::HttpRequest req = request("POST", "/v1/songs/stats");
     req.headers.emplace_back("Content-Type", "application/json");
     req.body.assign(body.begin(), body.end());
+    statsFailed_ = false;
     http_.send(req, [this](const core::HttpResponse& res) {
-        const core::Json j = core::Json::parse(res.text());
+        bool ok = false;
+        const core::Json j = core::Json::parse(res.text(), &ok);
+        if (!res.ok() || !ok) {
+            statsFailed_ = true;
+            return;
+        }
         const core::Json& stats = j["stats"];
         for (size_t i = 0; i < stats.size(); i++) {
             SongEntry& e = stats_[stats[i]["hash"].asString()];

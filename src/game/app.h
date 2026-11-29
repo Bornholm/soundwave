@@ -126,6 +126,8 @@ struct App {
     int pickSort = -1;
     bool pickAscending = false;
     int pickStatsTab = -1; // onglet dont les statistiques ont été demandées
+    size_t pickStatsCount = 0; // et le nombre de morceaux de cette demande
+    double pickStatsAt = 0.0;
     char pickSearch[48] = "";
     bool pickTyping = false;
     double pickTypedAt = 0.0;

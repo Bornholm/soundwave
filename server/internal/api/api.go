@@ -716,6 +716,13 @@ func clip(s string, n int) string {
 // --- Classements
 
 func (s *Server) getBoard(w http.ResponseWriter, r *http.Request) {
+	// Classement complet calculé à chaque appel : limité par adresse. Le jeu
+	// en fait deux à chaque changement de réglage (première page, puis celle
+	// du joueur).
+	if !s.limits.allow("boards:"+s.clientIP(r), 240, time.Minute, s.now()) {
+		fail(w, http.StatusTooManyRequests, "rate_limited", "trop de demandes")
+		return
+	}
 	hash, ok := parseHash(r)
 	if !ok {
 		fail(w, http.StatusBadRequest, "bad_hash", "empreinte invalide")

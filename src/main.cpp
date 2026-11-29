@@ -78,6 +78,7 @@ struct Options {
     bool pause = false; // mode sans fenêtre : ouvre le menu de course, qui met le solo en pause
     bool ghost = false; // mode sans fenêtre : un fantôme calculé sur-le-champ
     int page = 0;       // mode sans fenêtre : page du tutoriel, avec --screen tutoriel
+    bool pageGiven = false;
     int difficulty = 1;   // niveau des IA : 0 facile, 1 normal, 2 difficile
     int autoCup = -1;     // essai réseau : l'hôte court cette coupe en entier, sans interface
     bool autoPlay = false; // essai réseau : enchaîne seul les écrans de fin
@@ -130,7 +131,10 @@ Options parseOptions(int argc, char** argv) {
         else if (!std::strcmp(a, "--swap")) o.swap = true;
         else if (!std::strcmp(a, "--pause")) o.pause = true;
         else if (!std::strcmp(a, "--ghost")) o.ghost = true;
-        else if (!std::strcmp(a, "--page")) o.page = std::atoi(value());
+        else if (!std::strcmp(a, "--page")) {
+            o.page = std::atoi(value());
+            o.pageGiven = true;
+        }
         else if (!std::strcmp(a, "--loading")) o.loading = true;
         else if (!std::strcmp(a, "--import")) o.importSong = value();
         else if (!std::strcmp(a, "--stats")) o.stats = true;
@@ -347,7 +351,7 @@ int runHeadless(const Options& opt) {
         else if (opt.screen == "classement") app.screen = game::Screen::Board;
         else if (opt.screen == "choix-classement") {
             app.screen = game::Screen::BoardSongs;
-            app.pickTab = opt.page >= 0 && opt.page <= 2 ? opt.page : 2; // --page : l'onglet
+            app.pickTab = opt.pageGiven && opt.page >= 0 && opt.page <= 2 ? opt.page : 2; // --page : l'onglet, TOUS sinon
             app.ui.focus = app.pickTab;
         }
         else if (opt.screen == "tutoriel") app.openTutorial(opt.page);
