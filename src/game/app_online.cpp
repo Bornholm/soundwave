@@ -208,7 +208,7 @@ void App::drawAccount() {
         online.saveProfile(online.player().name, at < 0 ? "" : kCountries[order[at]].code);
     }
     y += kRow;
-    if (ui.selector({left, y}, kHalf, "PUBLIER MES COURSES", online.publish ? "Oui" : "Non") != 0) {
+    if (ui.selector({left, y}, kHalf, "PUBLIER", online.publish ? "Mes courses" : "Rien") != 0) {
         online.publish = !online.publish;
         online.saveSettings();
     }
@@ -226,9 +226,9 @@ void App::drawAccount() {
     if (busy == Online::Busy::Profile) ui.text({800.0f, bottom - 30.0f}, "Enregistrement...", 20.0f, kQuiet);
     else if (!online.lastError().empty()) ui.text({800.0f, bottom - 30.0f}, tr(online.lastError().c_str()), 20.0f, kMagenta);
 
-    if (ui.button({500.0f, bottom + 14.0f}, {200.0f, 40.0f}, "SE DÉCONNECTER", true, kQuiet)) online.signOut();
-    if (ui.button({800.0f, bottom + 14.0f}, {200.0f, 40.0f}, "SUPPRIMER", true, kMagenta)) confirmDelete = true;
-    if (ui.button({1100.0f, bottom + 14.0f}, {200.0f, 40.0f}, "RETOUR", true, kQuiet) || ui.in.back) go(accountReturn);
+    if (ui.button({420.0f, bottom + 14.0f}, {180.0f, 40.0f}, "SE DÉCONNECTER", true, kQuiet)) online.signOut();
+    if (ui.button({800.0f, bottom + 14.0f}, {180.0f, 40.0f}, "SUPPRIMER", true, kMagenta)) confirmDelete = true;
+    if (ui.button({1180.0f, bottom + 14.0f}, {180.0f, 40.0f}, "RETOUR", true, kQuiet) || ui.in.back) go(accountReturn);
 }
 
 // --- Classements
@@ -294,7 +294,7 @@ void App::drawBoard() {
         formatTime(buf, sizeof(buf), e.time);
         ui.text({x0 + 1000.0f, ry}, buf, 22.0f, kDim, Align::Right);
     };
-    ui.panel({800.0f, tableTop + 186.0f}, {560.0f, 214.0f});
+    ui.panel({800.0f, tableTop + 184.0f}, {560.0f, 206.0f});
     ui.text({x0 + 70.0f, tableTop - 6.0f}, "PILOTE", 18.0f, kQuiet, Align::Left);
     ui.text({x0 + 880.0f, tableTop - 6.0f}, "SCORE", 18.0f, kQuiet, Align::Right);
     ui.text({x0 + 1000.0f, tableTop - 6.0f}, "TEMPS", 18.0f, kQuiet, Align::Right);
@@ -326,7 +326,7 @@ void App::drawBoard() {
         }
         if (ui.button({1010.0f, bottom}, {190.0f, 38.0f}, "RETOUR", true, kQuiet) || ui.in.back) go(Screen::Main);
     } else {
-        ui.text({800.0f, bottom - 54.0f}, "Comptent les courses solo à trois adversaires aux personnalités variées", 18.0f, kQuiet);
+        ui.text({800.0f, bottom - 58.0f}, "Comptent les courses solo à trois adversaires aux personnalités variées", 18.0f, kQuiet);
         if (ui.button({800.0f, bottom}, {190.0f, 38.0f}, "RETOUR", true, kQuiet) || ui.in.back) go(Screen::Main);
     }
 }
