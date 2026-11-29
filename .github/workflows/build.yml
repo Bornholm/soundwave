@@ -16,12 +16,10 @@ permissions:
 
 env:
   SDL_VERSION: 3.4.16
-  # Classement en ligne : adresse du serveur et identifiant du client OAuth
-  # « Bureau », publics tous deux, dans les variables du dépôt (pas des
-  # secrets). Vides, le jeu vise le serveur de test et la connexion de bureau
-  # est indisponible.
+  # Adresse du serveur du classement, dans les variables du dépôt (pas un
+  # secret). Vide, le jeu vise le serveur de test. Tout le reste, fournisseur
+  # d'identité compris, le jeu l'apprend du serveur.
   SOUNDWAVE_SERVER_URL: ${{ vars.SOUNDWAVE_SERVER_URL }}
-  SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_ID: ${{ vars.SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_ID }}
 
 jobs:
   linux:

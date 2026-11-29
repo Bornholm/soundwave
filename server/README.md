@@ -1,8 +1,8 @@
 # Serveur du classement
 
-Le classement en ligne de Soundwave : connexion par compte Google, pseudo et pays, et meilleures courses par morceau. Le jeu n'envoie jamais de score. Il envoie le journal de sa course, que le serveur rejoue avec le vérificateur du jeu (`tools/verify.cpp`) pour recalculer le score. La simulation est déterministe au bit près sur toutes les plateformes : voir `docs/developper.md`.
+Le classement en ligne de Soundwave : connexion par un fournisseur OpenID Connect (Google par défaut), pseudo et pays, et meilleures courses par morceau. Le jeu n'envoie jamais de score. Il envoie le journal de sa course, que le serveur rejoue avec le vérificateur du jeu (`tools/verify.cpp`) pour recalculer le score. La simulation est déterministe au bit près sur toutes les plateformes : voir `docs/developper.md`.
 
-Go, SQLite en pur Go, sans dépendance à un service extérieur hors des clés publiques de Google.
+Go, SQLite en pur Go, sans dépendance à un service extérieur hors du fournisseur d'identité.
 
 ## Lancer en local
 
@@ -20,8 +20,11 @@ make test
 | `SW_DATABASE` | fichier SQLite |
 | `SW_VERIFIER` | vérificateur du jeu |
 | `SW_PARTITIONS` | partitions des morceaux livrés (`assets/partitions`) |
-| `SW_GOOGLE_CLIENT_IDS` | identifiants OAuth acceptés comme audience des jetons d'identité, séparés par des virgules : le client Web, que demande la version Android |
-| `SW_GOOGLE_DESKTOP_CLIENT_ID`, `SW_GOOGLE_DESKTOP_CLIENT_SECRET` | client OAuth « Bureau » des versions Windows et Linux. Le serveur échange leurs codes d'autorisation avec ce secret, qui ne quitte jamais le serveur ; le jeu n'embarque que l'identifiant |
+| `SW_OIDC_ISSUER` | émetteur OpenID Connect ; `https://accounts.google.com` par défaut. Auth0, Keycloak ou un autre fournisseur conviennent : le serveur lit leur configuration publique |
+| `SW_OIDC_NAME` | nom du fournisseur sur le bouton de connexion du jeu ; `Google` par défaut |
+| `SW_OIDC_SCOPE` | portée demandée ; `openid` par défaut, ni e-mail ni profil |
+| `SW_OIDC_CLIENT_IDS` | clients dont les jetons d'identité sont acceptés, séparés par des virgules. Avec Google, le premier est le client « Web » que demande la version Android |
+| `SW_OIDC_DESKTOP_CLIENT_ID`, `SW_OIDC_DESKTOP_CLIENT_SECRET` | client des versions Windows et Linux. Le serveur échange leurs codes d'autorisation avec ce secret, qui ne quitte jamais le serveur ; le jeu reçoit l'identifiant par `GET /v1/auth/config` |
 | `SW_TRUSTED_PROXIES` | proxys dont `X-Forwarded-For` est cru, en CIDR. À renseigner derrière un proxy, sans quoi toutes les requêtes partagent ses limites de débit ; `setup.sh` met celui de Dokku |
 | `SW_VERIFY_CONCURRENCY` | courses rejouées en même temps, au plus (4) |
 | `SW_ADMIN_TOKEN` | jeton des requêtes d'administration |
@@ -33,8 +36,9 @@ Les requêtes du joueur portent `Authorization: Bearer <jeton de session>`. Les 
 
 | Requête | Rôle |
 |---|---|
-| `POST /v1/auth/google` | `{"idToken": "..."}` : jeton d'identité Google contre une session de 180 jours, `{token, expires, player}` |
-| `POST /v1/auth/google/code` | `{"code", "verifier", "redirectUri"}` : versions de bureau, code d'autorisation obtenu avec PKCE sur un port local (`http://127.0.0.1:<port>`), échangé par le serveur ; même réponse |
+| `GET /v1/auth/config` | comment se connecter : `{name, desktop: {authorizationEndpoint, clientId, scope}, android: {serverClientId}}`, chaque partie absente si non configurée. Le jeu n'embarque ainsi que l'adresse du serveur |
+| `POST /v1/auth/token` | `{"idToken": "..."}` : jeton d'identité (Android) contre une session de 180 jours, `{token, expires, player}` |
+| `POST /v1/auth/code` | `{"code", "verifier", "redirectUri"}` : versions de bureau, code d'autorisation obtenu avec PKCE sur un port local (`http://127.0.0.1:<port>`), échangé par le serveur ; même réponse |
 | `GET /v1/me` | le joueur : `{id, name, country, continent, deletionCode}` ; le code de suppression n'est montré qu'à lui |
 | `PATCH /v1/me` | `{"name": "...", "country": "FR"}`, l'un ou l'autre ; pays vide pour l'effacer |
 | `DELETE /v1/me` | efface le compte, ses sessions et ses courses |
@@ -58,8 +62,8 @@ Le serveur se construit depuis la racine du dépôt, car le vérificateur se com
 
 ```sh
 APP=soundwave DOMAIN=soundwave.dev.lookingfora.name \
-GOOGLE_CLIENT_IDS=web.apps.googleusercontent.com \
-GOOGLE_DESKTOP_CLIENT_ID=desktop.apps.googleusercontent.com GOOGLE_DESKTOP_CLIENT_SECRET=... \
+OIDC_CLIENT_IDS=web.apps.googleusercontent.com \
+OIDC_DESKTOP_CLIENT_ID=desktop.apps.googleusercontent.com OIDC_DESKTOP_CLIENT_SECRET=... \
 sh misc/dokku/setup.sh
 ```
 

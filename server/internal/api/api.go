@@ -47,7 +47,9 @@ type Server struct {
 	Auth     auth.Verifier
 	Replayer Replayer
 	// Échange des codes des versions de bureau ; nil si non configuré.
-	Exchanger  auth.CodeExchanger
+	Exchanger auth.CodeExchanger
+	// Ce que le jeu doit savoir pour lancer une connexion.
+	Identity   IdentityConfig
 	AdminToken string
 	Now        func() time.Time
 	// Proxys dont l'en-tête X-Forwarded-For est cru.
@@ -66,8 +68,9 @@ func (s *Server) now() time.Time {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
-	mux.HandleFunc("POST /v1/auth/google", s.authGoogle)
-	mux.HandleFunc("POST /v1/auth/google/code", s.authGoogleCode)
+	mux.HandleFunc("GET /v1/auth/config", s.authConfig)
+	mux.HandleFunc("POST /v1/auth/token", s.authToken)
+	mux.HandleFunc("POST /v1/auth/code", s.authCode)
 	mux.HandleFunc("GET /v1/me", s.withPlayer(s.getMe))
 	mux.HandleFunc("PATCH /v1/me", s.withPlayer(s.patchMe))
 	mux.HandleFunc("DELETE /v1/me", s.withPlayer(s.deleteMe))
@@ -110,7 +113,43 @@ func internal(w http.ResponseWriter, r *http.Request, err error) {
 
 // --- Authentification
 
-func (s *Server) authGoogle(w http.ResponseWriter, r *http.Request) {
+// IdentityConfig décrit le fournisseur d'identité au jeu. Rien n'y est
+// secret : le jeu n'a ainsi besoin que de l'adresse du serveur.
+type IdentityConfig struct {
+	Provider        Discoverer
+	Name            string
+	Scope           string
+	DesktopClientID string // vide : pas de connexion depuis Windows et Linux
+	AndroidClientID string // client « Web » que demande le Credential Manager de Google ; vide sinon
+}
+
+// Discoverer donne la configuration publique du fournisseur.
+type Discoverer interface {
+	Discover(ctx context.Context) (auth.Discovery, error)
+}
+
+// authConfig dit au jeu comment se connecter : la page de connexion et
+// l'identifiant du client de bureau, et pour Android, le client que demande
+// le Credential Manager de Google.
+func (s *Server) authConfig(w http.ResponseWriter, r *http.Request) {
+	c := s.Identity
+	response := map[string]any{"name": c.Name}
+	if c.DesktopClientID != "" && c.Provider != nil {
+		d, err := c.Provider.Discover(r.Context())
+		if err != nil {
+			slog.WarnContext(r.Context(), "configuration du fournisseur indisponible", slog.Any("error", err))
+			fail(w, http.StatusBadGateway, "provider_unavailable", "fournisseur d'identité injoignable")
+			return
+		}
+		response["desktop"] = map[string]string{"authorizationEndpoint": d.AuthorizationEndpoint, "clientId": c.DesktopClientID, "scope": c.Scope}
+	}
+	if c.AndroidClientID != "" {
+		response["android"] = map[string]string{"serverClientId": c.AndroidClientID}
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (s *Server) authToken(w http.ResponseWriter, r *http.Request) {
 	if !s.limits.allow("auth:"+s.clientIP(r), 20, time.Minute, s.now()) {
 		fail(w, http.StatusTooManyRequests, "rate_limited", "trop de tentatives")
 		return
@@ -125,10 +164,10 @@ func (s *Server) authGoogle(w http.ResponseWriter, r *http.Request) {
 	s.openSession(w, r, body.IDToken)
 }
 
-// authGoogleCode reçoit le code d'autorisation obtenu par une version de
-// bureau, l'échange auprès de Google avec le secret du client, qui ne quitte
+// authCode reçoit le code d'autorisation obtenu par une version de bureau,
+// l'échange auprès du fournisseur avec le secret du client, qui ne quitte
 // jamais le serveur, puis ouvre la session comme avec un jeton.
-func (s *Server) authGoogleCode(w http.ResponseWriter, r *http.Request) {
+func (s *Server) authCode(w http.ResponseWriter, r *http.Request) {
 	if !s.limits.allow("auth:"+s.clientIP(r), 20, time.Minute, s.now()) {
 		fail(w, http.StatusTooManyRequests, "rate_limited", "trop de tentatives")
 		return
@@ -163,12 +202,12 @@ func (s *Server) authGoogleCode(w http.ResponseWriter, r *http.Request) {
 	s.openSession(w, r, idToken)
 }
 
-// openSession vérifie un jeton d'identité Google et ouvre une session de jeu.
+// openSession vérifie un jeton d'identité et ouvre une session de jeu.
 func (s *Server) openSession(w http.ResponseWriter, r *http.Request, idToken string) {
 	identity, err := s.Auth.Verify(r.Context(), idToken)
 	if err != nil {
 		if errors.Is(err, auth.ErrInvalidToken) {
-			fail(w, http.StatusUnauthorized, "invalid_token", "jeton Google refusé")
+			fail(w, http.StatusUnauthorized, "invalid_token", "jeton d'identité refusé")
 			return
 		}
 		internal(w, r, err)

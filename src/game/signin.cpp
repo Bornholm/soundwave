@@ -13,17 +13,11 @@
 #include <random>
 #include <thread>
 
-#ifndef SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_ID
-#define SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_ID ""
-#endif
 
 namespace game {
 
 namespace {
 
-// Identifiant du client OAuth « Bureau », public par nature. Son secret reste
-// sur le serveur du classement, qui fait l'échange du code.
-constexpr const char* kClientId = SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_ID;
 
 std::string randomText(size_t n) {
     static const char kChars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
@@ -101,25 +95,25 @@ void reply(int client, const char* message) {
 
 } // namespace
 
-bool GoogleSignIn::available() {
+bool SignIn::supported() {
 #if defined(__ANDROID__)
-    return false; // à venir : Credential Manager
+    return false; // à venir : Credential Manager de Google
 #else
-    return kClientId[0] != '\0';
+    return true;
 #endif
 }
 
-bool GoogleSignIn::busy() const {
+bool SignIn::busy() const {
     std::lock_guard<std::mutex> lock(shared_->mutex);
     return shared_->running;
 }
 
-void GoogleSignIn::cancel() {
+void SignIn::cancel() {
     std::lock_guard<std::mutex> lock(shared_->mutex);
     shared_->cancelled = true;
 }
 
-bool GoogleSignIn::take(SignInResult& result) {
+bool SignIn::take(SignInResult& result) {
     std::lock_guard<std::mutex> lock(shared_->mutex);
     if (!shared_->done) return false;
     shared_->done = false;
@@ -127,8 +121,8 @@ bool GoogleSignIn::take(SignInResult& result) {
     return true;
 }
 
-void GoogleSignIn::start() {
-    if (!available() || busy()) return;
+void SignIn::start(const SignInConfig& config) {
+    if (!supported() || busy() || config.authorizationEndpoint.empty() || config.clientId.empty()) return;
     // Port local choisi par le système, sur l'interface de bouclage seulement.
     const int listener = net::sock::open(SOCK_STREAM);
     sockaddr_in addr{};
@@ -151,8 +145,9 @@ void GoogleSignIn::start() {
     const auto digest = sim::sha256(verifier.data(), verifier.size());
     const std::string challenge = base64url(digest.data(), digest.size());
     const std::string state = randomText(24);
-    const std::string url = std::string("https://accounts.google.com/o/oauth2/v2/auth?client_id=") + urlEncode(kClientId) +
-                            "&redirect_uri=" + urlEncode(redirect) + "&response_type=code&scope=openid" +
+    const char* join = config.authorizationEndpoint.find('?') == std::string::npos ? "?" : "&";
+    const std::string url = config.authorizationEndpoint + join + "client_id=" + urlEncode(config.clientId) +
+                            "&redirect_uri=" + urlEncode(redirect) + "&response_type=code&scope=" + urlEncode(config.scope) +
                             "&code_challenge=" + challenge + "&code_challenge_method=S256&state=" + state +
                             "&prompt=select_account";
     {
@@ -161,7 +156,7 @@ void GoogleSignIn::start() {
         shared_->done = false;
         shared_->cancelled = false;
     }
-    if (!SDL_OpenURL(url.c_str())) logWarn("Connexion Google : navigateur introuvable");
+    if (!SDL_OpenURL(url.c_str())) logWarn("Connexion : navigateur introuvable");
 
     const std::string doneMessage = tr("Connexion réussie. Vous pouvez revenir au jeu.");
     const std::string failMessage = tr("Connexion annulée. Vous pouvez revenir au jeu.");

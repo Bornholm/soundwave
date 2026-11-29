@@ -12,10 +12,7 @@ import (
 	"time"
 )
 
-// TokenURL échange un code d'autorisation contre des jetons.
-const TokenURL = "https://oauth2.googleapis.com/token"
-
-// ErrInvalidCode : Google refuse le code (expiré, déjà utilisé, mauvais
+// ErrInvalidCode : le fournisseur refuse le code (expiré, déjà utilisé, mauvais
 // vérificateur PKCE). C'est une erreur du client, pas une panne.
 var ErrInvalidCode = errors.New("code d'autorisation refusé")
 
@@ -25,14 +22,14 @@ type CodeExchanger interface {
 	Exchange(ctx context.Context, code, verifier, redirectURI string) (idToken string, err error)
 }
 
-// DesktopExchange échange les codes du client OAuth « Bureau » des versions
-// Windows et Linux. Le secret du client reste sur le serveur : le jeu
-// n'embarque que l'identifiant, public par nature.
+// DesktopExchange échange les codes du client OAuth des versions Windows et
+// Linux, à l'adresse d'échange que publie le fournisseur. Le secret du client
+// reste sur le serveur : le jeu ne reçoit que l'identifiant, public par nature.
 type DesktopExchange struct {
+	Provider     *Provider
 	ClientID     string
 	ClientSecret string
 	Client       *http.Client
-	TokenURL     string // vide : celle de Google
 }
 
 func (d DesktopExchange) Exchange(ctx context.Context, code, verifier, redirectURI string) (string, error) {
@@ -44,11 +41,11 @@ func (d DesktopExchange) Exchange(ctx context.Context, code, verifier, redirectU
 		"client_id":     {d.ClientID},
 		"client_secret": {d.ClientSecret},
 	}
-	endpoint := d.TokenURL
-	if endpoint == "" {
-		endpoint = TokenURL
+	discovery, err := d.Provider.Discover(ctx)
+	if err != nil {
+		return "", err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, discovery.TokenEndpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return "", err
 	}

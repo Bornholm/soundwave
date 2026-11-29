@@ -274,6 +274,7 @@ void App::go(Screen next) {
     confirmQuit = false;
     confirmDelete = false;
     if (next == Screen::Board) boardRequested = false;
+    if (next == Screen::Account) online.requestAuthConfig();
     ui.reset();
 }
 

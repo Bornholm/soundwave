@@ -11,6 +11,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 
@@ -100,12 +101,12 @@ void formatTime(char* buf, size_t size, float seconds) {
 void App::startSignIn(bool publishAfter) {
     publishAfterSignIn = publishAfter;
     online.signOut();
-    google.start();
+    signIn.start(online.authConfig().signIn);
 }
 
 void App::updateOnline() {
     SignInResult result;
-    if (google.take(result)) {
+    if (signIn.take(result)) {
         if (!result.idToken.empty()) online.signIn(result.idToken);
         else if (!result.code.empty()) online.signInWithCode(result.code, result.verifier, result.redirectUri);
         else signInError = result.error;
@@ -135,17 +136,25 @@ void App::drawAccount() {
     ui.title({800.0f, 96.0f}, "COMPTE", 64.0f);
     const float left = 420.0f, right = 1180.0f, top = 250.0f;
     const Online::Busy busy = online.busy();
-    const bool signingIn = google.busy() || busy == Online::Busy::SignIn;
+    const bool signingIn = signIn.busy() || busy == Online::Busy::SignIn;
 
     if (!online.signedIn()) {
         ui.text({800.0f, 200.0f}, "Le classement en ligne est facultatif : sans compte, le jeu ne change pas.", 22.0f, kDim);
         ui.text({800.0f, 236.0f}, "Connecté, vos courses solo rejoignent le classement mondial.", 22.0f, kDim);
-        const bool can = GoogleSignIn::available() && !signingIn;
-        if (ui.button({800.0f, 340.0f}, {340.0f, 44.0f}, signingIn ? "CONNEXION..." : "SE CONNECTER AVEC GOOGLE", can, kCyan))
-            startSignIn(false);
-        if (!GoogleSignIn::available())
-            ui.text({800.0f, 410.0f}, "Connexion indisponible dans cette version du jeu", 20.0f, kQuiet);
-        else if (google.busy())
+        // Le fournisseur et son client viennent du serveur.
+        const Online::AuthConfig& config = online.authConfig();
+        const bool ready = config.state == Online::AuthConfig::Ready && config.desktop && SignIn::supported();
+        std::snprintf(buf, sizeof(buf), tr("SE CONNECTER AVEC %s"), config.name.empty() ? "..." : config.name.c_str());
+        for (char* c = buf; *c; c++) *c = static_cast<char>(std::toupper(static_cast<unsigned char>(*c)));
+        if (ui.button({800.0f, 340.0f}, {340.0f, 44.0f}, signingIn ? "CONNEXION..." : buf, ready && !signingIn, kCyan))
+            startSignIn(publishAfterSignIn);
+        if (config.state == Online::AuthConfig::Loading)
+            ui.text({800.0f, 410.0f}, "Chargement...", 20.0f, kQuiet);
+        else if (config.state == Online::AuthConfig::Failed)
+            ui.text({800.0f, 410.0f}, "Serveur injoignable", 20.0f, kQuiet);
+        else if (!ready)
+            ui.text({800.0f, 410.0f}, "Connexion indisponible pour l'instant", 20.0f, kQuiet);
+        else if (signIn.busy())
             ui.text({800.0f, 410.0f}, "Terminez la connexion dans votre navigateur", 20.0f, kQuiet);
         const std::string& error = !signInError.empty() ? signInError : online.lastError();
         if (!error.empty() && !signingIn) ui.text({800.0f, 446.0f}, tr(error.c_str()), 20.0f, kMagenta);
@@ -156,7 +165,7 @@ void App::drawAccount() {
         if (ui.button({800.0f, 640.0f}, {400.0f, 40.0f}, "RETOUR", !signingIn, kQuiet) || (ui.in.back && !signingIn)) {
             go(accountReturn);
         }
-        if (ui.in.back && google.busy()) google.cancel();
+        if (ui.in.back && signIn.busy()) signIn.cancel();
         return;
     }
 
@@ -353,9 +362,10 @@ void App::drawArrivalOnline() {
             if (online.signedIn()) {
                 publishLastRun();
             } else {
+                // Connexion depuis l'écran COMPTE ; la course part ensuite.
+                publishAfterSignIn = true;
                 accountReturn = Screen::Race;
                 go(Screen::Account);
-                if (GoogleSignIn::available()) startSignIn(true);
             }
         }
     }

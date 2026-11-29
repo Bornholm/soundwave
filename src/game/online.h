@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/http.h"
+#include "game/signin.h"
 
 #include <cstdint>
 #include <string>
@@ -73,7 +74,18 @@ class Online {
     bool hideInvite = false; // ne plus proposer de publier sur l'écran d'arrivée
     void saveSettings() const;
 
-    // Connexion avec un jeton d'identité Google obtenu par la plateforme.
+    // Comment se connecter, demandé au serveur (GET /v1/auth/config).
+    struct AuthConfig {
+        enum State : uint8_t { Unknown, Loading, Ready, Failed } state = Unknown;
+        std::string name;          // nom du fournisseur, pour le bouton
+        bool desktop = false;      // connexion de bureau configurée
+        SignInConfig signIn;
+        std::string androidClientId; // client que demande le Credential Manager de Google
+    };
+    void requestAuthConfig();
+    const AuthConfig& authConfig() const { return authConfig_; }
+
+    // Connexion avec un jeton d'identité obtenu par la plateforme.
     enum class Busy : uint8_t { None, SignIn, Profile, Delete };
     Busy busy() const { return busy_; }
     const std::string& lastError() const { return error_; }
@@ -115,6 +127,7 @@ class Online {
     Busy busy_ = Busy::None;
     std::string error_;
     BoardView board_;
+    AuthConfig authConfig_;
     int boardSerial_ = 0;
     SubmitStatus submit_;
     std::vector<Pending> queue_;

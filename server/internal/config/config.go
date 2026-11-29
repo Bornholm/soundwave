@@ -16,15 +16,21 @@ type Config struct {
 	Verifier string `env:"VERIFIER" envDefault:"verify"`
 	// Dossier des partitions des morceaux livrés (assets/partitions).
 	Partitions string `env:"PARTITIONS" envDefault:"partitions"`
-	// Identifiants OAuth acceptés comme audience des jetons Google : le
-	// client « Web » (celui que demande le jeu sur Android) et le client
-	// « Bureau » (Windows et Linux), séparés par des virgules.
-	GoogleClientIDs []string `env:"GOOGLE_CLIENT_IDS" envSeparator:","`
-	// Client OAuth « Bureau » des versions Windows et Linux : le serveur
-	// échange leurs codes d'autorisation avec ce secret, qui ne quitte pas le
-	// serveur. Vides : pas de connexion depuis ces versions.
-	GoogleDesktopClientID     string `env:"GOOGLE_DESKTOP_CLIENT_ID"`
-	GoogleDesktopClientSecret string `env:"GOOGLE_DESKTOP_CLIENT_SECRET"`
+	// Fournisseur d'identité OpenID Connect : son émetteur (Google par
+	// défaut ; Auth0, Keycloak... conviennent) et le nom montré sur le bouton
+	// de connexion du jeu.
+	OIDCIssuer string `env:"OIDC_ISSUER" envDefault:"https://accounts.google.com"`
+	OIDCName   string `env:"OIDC_NAME" envDefault:"Google"`
+	OIDCScope  string `env:"OIDC_SCOPE" envDefault:"openid"`
+	// Clients dont les jetons d'identité sont acceptés directement, séparés
+	// par des virgules. Avec Google, le premier est le client « Web » que
+	// demande la version Android.
+	OIDCClientIDs []string `env:"OIDC_CLIENT_IDS" envSeparator:","`
+	// Client des versions Windows et Linux : le serveur échange leurs codes
+	// d'autorisation avec ce secret, qui ne quitte pas le serveur. Le jeu
+	// reçoit l'identifiant par GET /v1/auth/config.
+	OIDCDesktopClientID     string `env:"OIDC_DESKTOP_CLIENT_ID"`
+	OIDCDesktopClientSecret string `env:"OIDC_DESKTOP_CLIENT_SECRET"`
 	// Proxys dont l'en-tête X-Forwarded-For est cru, en notation CIDR. Vide,
 	// l'adresse du client est celle de la connexion. Derrière Dokku : le réseau
 	// des conteneurs, 172.16.0.0/12.

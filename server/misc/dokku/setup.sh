@@ -3,18 +3,23 @@
 # l'hôte Dokku (le répertoire de stockage doit appartenir à l'uid 10001).
 #
 #   APP=soundwave DOMAIN=soundwave.dev.lookingfora.name \
-#   GOOGLE_CLIENT_IDS=web.apps.googleusercontent.com \
-#   GOOGLE_DESKTOP_CLIENT_ID=desktop.apps.googleusercontent.com \
-#   GOOGLE_DESKTOP_CLIENT_SECRET=... \
+#   OIDC_CLIENT_IDS=web.apps.googleusercontent.com \
+#   OIDC_DESKTOP_CLIENT_ID=desktop.apps.googleusercontent.com \
+#   OIDC_DESKTOP_CLIENT_SECRET=... \
 #   sh setup.sh
 #
-# Le secret du client de bureau ne va que dans la configuration du serveur :
-# le jeu n'embarque que l'identifiant.
+# Google par défaut ; un autre fournisseur OpenID Connect avec OIDC_ISSUER et
+# OIDC_NAME. Le secret du client de bureau ne va que dans la configuration du
+# serveur : le jeu ne reçoit que les identifiants, par GET /v1/auth/config.
 set -eu
 
 APP=${APP:-soundwave}
 DOMAIN=${DOMAIN:?définissez DOMAIN}
 STORAGE=${STORAGE:-/var/lib/dokku/data/storage/$APP}
+if [ -z "${OIDC_CLIENT_IDS:-}${OIDC_DESKTOP_CLIENT_ID:-}" ]; then
+	echo "Définissez OIDC_CLIENT_IDS ou OIDC_DESKTOP_CLIENT_ID : sans client, aucune connexion" >&2
+	exit 1
+fi
 
 dokku apps:exists "$APP" 2>/dev/null || dokku apps:create "$APP"
 
@@ -46,14 +51,15 @@ fi
 # Le proxy de Dokku joint le conteneur depuis le réseau des conteneurs : son
 # en-tête X-Forwarded-For est cru, celui d'un autre non.
 dokku config:set --no-restart "$APP" \
-	SW_GOOGLE_CLIENT_IDS="${GOOGLE_CLIENT_IDS:?définissez GOOGLE_CLIENT_IDS}" \
+	SW_OIDC_ISSUER="${OIDC_ISSUER:-https://accounts.google.com}" \
+	SW_OIDC_NAME="${OIDC_NAME:-Google}" \
+	SW_OIDC_CLIENT_IDS="${OIDC_CLIENT_IDS:-}" \
 	SW_TRUSTED_PROXIES="${TRUSTED_PROXIES:-172.16.0.0/12}"
-if [ -n "${GOOGLE_DESKTOP_CLIENT_ID:-}" ]; then
+if [ -n "${OIDC_DESKTOP_CLIENT_ID:-}" ]; then
 	dokku config:set --no-restart "$APP" \
-		SW_GOOGLE_DESKTOP_CLIENT_ID="$GOOGLE_DESKTOP_CLIENT_ID" \
-		SW_GOOGLE_DESKTOP_CLIENT_SECRET="${GOOGLE_DESKTOP_CLIENT_SECRET:?définissez GOOGLE_DESKTOP_CLIENT_SECRET}"
+		SW_OIDC_DESKTOP_CLIENT_ID="$OIDC_DESKTOP_CLIENT_ID" \
+		SW_OIDC_DESKTOP_CLIENT_SECRET="${OIDC_DESKTOP_CLIENT_SECRET:?définissez OIDC_DESKTOP_CLIENT_SECRET}"
 fi
-
 echo "Application $APP prête. Déployez depuis le dossier server du dépôt :"
 echo "  make dokku-deploy DOKKU_HOST=dokku@<hôte> DOKKU_APP=$APP"
 echo "Puis activez TLS, une fois le DNS de $DOMAIN en place :"

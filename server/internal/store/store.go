@@ -108,16 +108,16 @@ func scanPlayer(row interface{ Scan(...any) error }) (Player, error) {
 // PlayerForSubject renvoie le joueur d'un compte Google, créé au besoin avec
 // un pseudo provisoire.
 func (s *Store) PlayerForSubject(ctx context.Context, subject string, now time.Time) (Player, error) {
-	p, err := scanPlayer(s.db.QueryRowContext(ctx, "SELECT "+playerColumns+" FROM players WHERE google_sub = ?", subject))
+	p, err := scanPlayer(s.db.QueryRowContext(ctx, "SELECT "+playerColumns+" FROM players WHERE subject = ?", subject))
 	if !errors.Is(err, ErrNotFound) {
 		return p, err
 	}
 	for attempt := 0; attempt < 10; attempt++ {
 		n, _ := rand.Int(rand.Reader, big.NewInt(9000))
 		name := fmt.Sprintf("Pilote%d", 1000+n.Int64())
-		_, err := s.db.ExecContext(ctx, "INSERT INTO players (google_sub, name, deletion_code, created_at) VALUES (?, ?, ?, ?)", subject, name, newCode(), now.Unix())
+		_, err := s.db.ExecContext(ctx, "INSERT INTO players (subject, name, deletion_code, created_at) VALUES (?, ?, ?, ?)", subject, name, newCode(), now.Unix())
 		if err == nil {
-			return scanPlayer(s.db.QueryRowContext(ctx, "SELECT "+playerColumns+" FROM players WHERE google_sub = ?", subject))
+			return scanPlayer(s.db.QueryRowContext(ctx, "SELECT "+playerColumns+" FROM players WHERE subject = ?", subject))
 		}
 		if !isUnique(err) {
 			return Player{}, err

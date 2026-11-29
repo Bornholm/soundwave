@@ -107,10 +107,10 @@ func TestLeaderboard(t *testing.T) {
 		Token  string       `json:"token"`
 		Player store.Player `json:"player"`
 	}
-	if code := a.json("POST", "/v1/auth/google", map[string]string{"idToken": "faux"}, nil); code != 401 {
+	if code := a.json("POST", "/v1/auth/token", map[string]string{"idToken": "faux"}, nil); code != 401 {
 		t.Fatalf("jeton refusé attendu, %d", code)
 	}
-	if code := a.json("POST", "/v1/auth/google", map[string]string{"idToken": "google-a"}, &login); code != 200 || !strings.HasPrefix(login.Player.Name, "Pilote") {
+	if code := a.json("POST", "/v1/auth/token", map[string]string{"idToken": "google-a"}, &login); code != 200 || !strings.HasPrefix(login.Player.Name, "Pilote") {
 		t.Fatalf("connexion : %d %+v", code, login)
 	}
 	a.token = login.Token
@@ -159,7 +159,7 @@ func TestLeaderboard(t *testing.T) {
 
 	// Classements : monde, continent, pays, vaisseau.
 	b := &client{t: t, base: srv.URL}
-	b.json("POST", "/v1/auth/google", map[string]string{"idToken": "google-b"}, &login)
+	b.json("POST", "/v1/auth/token", map[string]string{"idToken": "google-b"}, &login)
 	b.token = login.Token
 	if code := b.json("PATCH", "/v1/me", map[string]string{"name": "willou"}, nil); code != 409 {
 		t.Errorf("pseudo déjà pris, à la casse près : %d", code)
@@ -295,7 +295,7 @@ func TestAuthCode(t *testing.T) {
 	var login struct {
 		Token string `json:"token"`
 	}
-	if code := c.json("POST", "/v1/auth/google/code", map[string]string{"code": "bon", "verifier": verifier, "redirectUri": "http://127.0.0.1:41234"}, &login); code != 200 || login.Token == "" {
+	if code := c.json("POST", "/v1/auth/code", map[string]string{"code": "bon", "verifier": verifier, "redirectUri": "http://127.0.0.1:41234"}, &login); code != 200 || login.Token == "" {
 		t.Fatalf("connexion par code : %d", code)
 	}
 	for name, body := range map[string]map[string]string{
@@ -304,15 +304,46 @@ func TestAuthCode(t *testing.T) {
 		"retour sans port":   {"code": "bon", "verifier": verifier, "redirectUri": "http://127.0.0.1"},
 		"vérificateur court": {"code": "bon", "verifier": "court", "redirectUri": "http://127.0.0.1:41234"},
 	} {
-		if code := c.json("POST", "/v1/auth/google/code", body, nil); code != 400 && code != 401 {
+		if code := c.json("POST", "/v1/auth/code", body, nil); code != 400 && code != 401 {
 			t.Errorf("%s : %d", name, code)
 		}
 	}
 	// Sans client de bureau configuré, la route le dit.
 	bare := httptest.NewServer((&Server{Store: db, Auth: fakeAuth{}}).Handler())
 	defer bare.Close()
-	if code := (&client{t: t, base: bare.URL}).json("POST", "/v1/auth/google/code", map[string]string{"code": "bon", "verifier": verifier, "redirectUri": "http://127.0.0.1:41234"}, nil); code != 501 {
+	if code := (&client{t: t, base: bare.URL}).json("POST", "/v1/auth/code", map[string]string{"code": "bon", "verifier": verifier, "redirectUri": "http://127.0.0.1:41234"}, nil); code != 501 {
 		t.Errorf("échange non configuré : %d", code)
+	}
+}
+
+type fakeDiscoverer struct{ err error }
+
+func (f fakeDiscoverer) Discover(context.Context) (auth.Discovery, error) {
+	return auth.Discovery{AuthorizationEndpoint: "https://idp.example/authorize"}, f.err
+}
+
+// Le jeu apprend du serveur comment se connecter : rien n'est fixé dans le jeu.
+func TestAuthConfig(t *testing.T) {
+	get := func(id IdentityConfig) (int, map[string]any) {
+		srv := httptest.NewServer((&Server{Identity: id}).Handler())
+		defer srv.Close()
+		var out map[string]any
+		code := (&client{t: t, base: srv.URL}).do("GET", "/v1/auth/config", nil, &out)
+		return code, out
+	}
+	code, out := get(IdentityConfig{Provider: fakeDiscoverer{}, Name: "Google", Scope: "openid", DesktopClientID: "desktop", AndroidClientID: "web"})
+	desktop, _ := out["desktop"].(map[string]any)
+	android, _ := out["android"].(map[string]any)
+	if code != 200 || out["name"] != "Google" || desktop["clientId"] != "desktop" || desktop["authorizationEndpoint"] != "https://idp.example/authorize" ||
+		desktop["scope"] != "openid" || android["serverClientId"] != "web" {
+		t.Errorf("configuration : %d %v", code, out)
+	}
+	// Sans client de bureau ni Android : rien à proposer, mais pas d'erreur.
+	if code, out := get(IdentityConfig{Provider: fakeDiscoverer{}, Name: "Auth0"}); code != 200 || out["desktop"] != nil || out["android"] != nil {
+		t.Errorf("sans clients : %d %v", code, out)
+	}
+	if code, _ := get(IdentityConfig{Provider: fakeDiscoverer{err: context.DeadlineExceeded}, Name: "Google", DesktopClientID: "desktop"}); code != 502 {
+		t.Errorf("fournisseur en panne : %d", code)
 	}
 }
 

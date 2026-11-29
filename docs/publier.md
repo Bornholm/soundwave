@@ -8,14 +8,9 @@ Pousser un tag `v*`, par exemple `v0.2.0`, crée en plus une release GitHub avec
 
 ## Classement en ligne
 
-Le jeu vise le serveur du classement décrit dans `server/README.md`. Deux réglages de compilation, lus dans l'environnement ou passés à CMake avec `-D` :
+Le jeu vise le serveur du classement décrit dans `server/README.md`. Sa seule configuration est l'adresse du serveur, `SOUNDWAVE_SERVER_URL`, lue dans l'environnement ou passée à CMake avec `-D` ; à défaut, le serveur de test `https://soundwave.dev.lookingfora.name`. La CI la lit dans les variables du dépôt (Settings, Secrets and variables, Actions, onglet Variables) : ce n'est pas un secret.
 
-| Variable | Rôle |
-|---|---|
-| `SOUNDWAVE_SERVER_URL` | adresse du serveur ; à défaut, le serveur de test `https://soundwave.dev.lookingfora.name` |
-| `SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_ID` | identifiant du client OAuth « Bureau », pour la connexion Google sous Windows et Linux ; vide, la connexion y est indisponible |
-
-Ni l'un ni l'autre n'est secret : la CI les lit dans les variables du dépôt (Settings, Secrets and variables, Actions, onglet Variables). Le secret du client de bureau, lui, ne va que dans la configuration du serveur, qui échange les codes d'autorisation : il n'entre jamais dans le jeu.
+Tout le reste vient du serveur, par `GET /v1/auth/config` : le fournisseur d'identité (Google par défaut, ou un autre fournisseur OpenID Connect), sa page de connexion et l'identifiant de son client. Changer de fournisseur ou de client ne demande donc pas de republier le jeu. Le secret du client de bureau ne quitte pas le serveur, qui échange les codes d'autorisation.
 
 ## Clé de signature
 

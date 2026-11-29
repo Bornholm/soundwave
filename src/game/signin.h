@@ -15,17 +15,25 @@ struct SignInResult {
     std::string error;
 };
 
-// Connexion avec un compte Google. Sous Windows et Linux : le navigateur du
-// système, et le code d'autorisation reçu sur un port local (OAuth pour les
-// applications de bureau, avec PKCE). C'est le serveur qui échange ce code,
-// avec le secret du client : le jeu n'embarque que l'identifiant du client,
-// fixé à la compilation. Sans lui, la connexion n'est pas disponible.
-class GoogleSignIn {
-  public:
-    static bool available();
+// Où et comment se connecter, tel que le serveur du classement le décrit
+// (GET /v1/auth/config). Rien de tout cela n'est fixé dans le jeu.
+struct SignInConfig {
+    std::string authorizationEndpoint; // page de connexion du fournisseur
+    std::string clientId;
+    std::string scope = "openid";
+};
 
-    // Ouvre la page de connexion de Google. Fil principal.
-    void start();
+// Connexion à un fournisseur OpenID Connect (Google par défaut). Sous Windows
+// et Linux : le navigateur du système, et le code d'autorisation reçu sur un
+// port local, avec PKCE. C'est le serveur qui échange ce code, avec le secret
+// du client.
+class SignIn {
+  public:
+    // Une connexion de bureau est possible sur cette plateforme.
+    static bool supported();
+
+    // Ouvre la page de connexion. Fil principal.
+    void start(const SignInConfig& config);
     void cancel();
     bool busy() const;
     // Résultat d'une connexion terminée, rendu une seule fois.

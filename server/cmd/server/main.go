@@ -41,8 +41,8 @@ func run() error {
 	}
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.Level(conf.LogLevel)})))
 	slog.Info("démarrage du serveur du classement", slog.String("version", version))
-	if len(conf.GoogleClientIDs) == 0 && conf.GoogleDesktopClientID == "" {
-		return errors.New("SW_GOOGLE_CLIENT_IDS et SW_GOOGLE_DESKTOP_CLIENT_ID sont vides : aucune connexion ne serait acceptée")
+	if len(conf.OIDCClientIDs) == 0 && conf.OIDCDesktopClientID == "" {
+		return errors.New("SW_OIDC_CLIENT_IDS et SW_OIDC_DESKTOP_CLIENT_ID sont vides : aucune connexion ne serait acceptée")
 	}
 
 	db, err := store.Open(ctx, conf.Database)
@@ -74,18 +74,24 @@ func run() error {
 		return err
 	}
 
-	audiences := conf.GoogleClientIDs
+	provider := &auth.Provider{Issuer: conf.OIDCIssuer, Audiences: conf.OIDCClientIDs}
+	identity := api.IdentityConfig{Provider: provider, Name: conf.OIDCName, Scope: conf.OIDCScope}
 	var exchanger auth.CodeExchanger
-	if conf.GoogleDesktopClientID != "" && conf.GoogleDesktopClientSecret != "" {
-		exchanger = auth.DesktopExchange{ClientID: conf.GoogleDesktopClientID, ClientSecret: conf.GoogleDesktopClientSecret}
-		audiences = append(audiences, conf.GoogleDesktopClientID)
+	if conf.OIDCDesktopClientID != "" && conf.OIDCDesktopClientSecret != "" {
+		exchanger = auth.DesktopExchange{Provider: provider, ClientID: conf.OIDCDesktopClientID, ClientSecret: conf.OIDCDesktopClientSecret}
+		provider.Audiences = append(provider.Audiences, conf.OIDCDesktopClientID)
+		identity.DesktopClientID = conf.OIDCDesktopClientID
 	} else {
-		slog.Warn("client Google de bureau non configuré : pas de connexion depuis Windows et Linux")
+		slog.Warn("client de bureau non configuré : pas de connexion depuis Windows et Linux")
+	}
+	if provider.IsGoogle() && len(conf.OIDCClientIDs) > 0 {
+		identity.AndroidClientID = conf.OIDCClientIDs[0]
 	}
 	server := &api.Server{
 		Store:      db,
-		Auth:       &auth.Google{Audiences: audiences},
+		Auth:       provider,
 		Exchanger:  exchanger,
+		Identity:   identity,
 		Replayer:   verifier,
 		AdminToken: conf.AdminToken,
 

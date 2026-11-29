@@ -103,7 +103,7 @@ struct App {
     } lastRun;
     void publishLastRun();
     // Connexion et écrans du classement en ligne (app_online.cpp).
-    GoogleSignIn google;
+    SignIn signIn;
     bool publishAfterSignIn = false; // publier la course en attente une fois connecté
     bool wasSignedIn = false;
     std::string signInError;

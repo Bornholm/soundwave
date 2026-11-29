@@ -170,11 +170,11 @@ void Online::readPlayer(const std::string& json) {
 // --- Session et profil
 
 void Online::signIn(const std::string& idToken) {
-    openSession("/v1/auth/google", "{\"idToken\":" + core::Json::quote(idToken) + "}");
+    openSession("/v1/auth/token", "{\"idToken\":" + core::Json::quote(idToken) + "}");
 }
 
 void Online::signInWithCode(const std::string& code, const std::string& verifier, const std::string& redirectUri) {
-    openSession("/v1/auth/google/code", "{\"code\":" + core::Json::quote(code) + ",\"verifier\":" + core::Json::quote(verifier) +
+    openSession("/v1/auth/code", "{\"code\":" + core::Json::quote(code) + ",\"verifier\":" + core::Json::quote(verifier) +
                                             ",\"redirectUri\":" + core::Json::quote(redirectUri) + "}");
 }
 
@@ -246,6 +246,30 @@ void Online::deleteAccount() {
             return;
         }
         error_ = res.status == 0 ? "Serveur injoignable" : "Suppression impossible";
+    });
+}
+
+// --- Configuration de la connexion
+
+void Online::requestAuthConfig() {
+    if (authConfig_.state == AuthConfig::Loading || authConfig_.state == AuthConfig::Ready) return;
+    authConfig_.state = AuthConfig::Loading;
+    http_.send(request("GET", "/v1/auth/config"), [this](const core::HttpResponse& res) {
+        bool ok = false;
+        const core::Json j = core::Json::parse(res.text(), &ok);
+        if (!res.ok() || !ok) {
+            authConfig_.state = AuthConfig::Failed;
+            return;
+        }
+        authConfig_ = AuthConfig{};
+        authConfig_.state = AuthConfig::Ready;
+        authConfig_.name = j["name"].asString();
+        const core::Json& d = j["desktop"];
+        authConfig_.desktop = !d["clientId"].asString().empty() && !d["authorizationEndpoint"].asString().empty();
+        authConfig_.signIn.authorizationEndpoint = d["authorizationEndpoint"].asString();
+        authConfig_.signIn.clientId = d["clientId"].asString();
+        if (!d["scope"].asString().empty()) authConfig_.signIn.scope = d["scope"].asString();
+        authConfig_.androidClientId = j["android"]["serverClientId"].asString();
     });
 }
 
