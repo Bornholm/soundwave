@@ -1,0 +1,3 @@
+• Online leaderboard, optional: the best pilots of each song, by difficulty, ship, country or continent, viewable without an account.
+• Sign in with Google to join it. The server replays every race to check the score.
+• Your own songs get a leaderboard too: the game recognises them whatever their format, and everyone races on the same track.
