@@ -46,7 +46,8 @@ dokku ports:set "$APP" http:80:5000
 
 # Jeton d'administration : généré une seule fois.
 if [ -z "$(dokku config:get "$APP" SW_ADMIN_TOKEN || true)" ]; then
-	dokku config:set --no-restart "$APP" SW_ADMIN_TOKEN="$(openssl rand -hex 32)"
+	# Sans écho : dokku config:set afficherait le jeton.
+	dokku config:set --no-restart "$APP" SW_ADMIN_TOKEN="$(openssl rand -hex 32)" > /dev/null
 fi
 # Le proxy de Dokku joint le conteneur depuis le réseau des conteneurs : son
 # en-tête X-Forwarded-For est cru, celui d'un autre non.
@@ -58,7 +59,7 @@ dokku config:set --no-restart "$APP" \
 if [ -n "${OIDC_DESKTOP_CLIENT_ID:-}" ]; then
 	dokku config:set --no-restart "$APP" \
 		SW_OIDC_DESKTOP_CLIENT_ID="$OIDC_DESKTOP_CLIENT_ID" \
-		SW_OIDC_DESKTOP_CLIENT_SECRET="${OIDC_DESKTOP_CLIENT_SECRET:?définissez OIDC_DESKTOP_CLIENT_SECRET}"
+		SW_OIDC_DESKTOP_CLIENT_SECRET="${OIDC_DESKTOP_CLIENT_SECRET:?définissez OIDC_DESKTOP_CLIENT_SECRET}" > /dev/null
 fi
 echo "Application $APP prête. Déployez depuis le dossier server du dépôt :"
 echo "  make dokku-deploy DOKKU_HOST=dokku@<hôte> DOKKU_APP=$APP"
