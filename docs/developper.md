@@ -32,7 +32,7 @@ La simulation (`src/sim`) rend le même résultat au bit près sur Linux, Window
 - Pas de fonction de la bibliothèque mathématique dans `src/sim`, dont les résultats varient d'une plateforme à l'autre : `detSin` et `detCos` de `sim/fmath.h` remplacent `sin` et `cos`. La racine carrée, exacte par la norme, reste permise.
 - Les tris ont un ordre total : à égalité, `std::sort` ne range pas les éléments de la même façon selon la bibliothèque standard.
 
-L'analyse audio, elle, n'est pas déterministe d'une plateforme à l'autre. Deux appareils ne courent la même piste que s'ils partent de la même partition.
+L'analyse audio, elle, n'est pas déterministe d'une plateforme à l'autre. Deux appareils ne courent la même piste que s'ils partent de la même partition. C'est pourquoi le jeu embarque les partitions de ses morceaux, calculées une fois sous Linux x86, dans `assets/partitions`. Après une modification de l'analyse, les régénérer avec `tools/partitions.sh` ; la CI vérifie qu'elles sont à jour avec `tools/partitions.sh --check`.
 
 `tools/determinism/check.sh` compile un essai pour x86 et pour ARM, lance la version ARM sous `qemu-aarch64-static`, et compare les empreintes de la piste et d'une course entre IA sur quatre morceaux. Le job `determinism` de la CI le lance à chaque push.
 

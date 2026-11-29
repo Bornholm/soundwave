@@ -166,12 +166,16 @@ add_custom_target(shaders DEPENDS ${SHADER_OUTPUTS})
 # Musique : les fichiers Ogg entrent dans le binaire par une directive
 # d'assembleur, sans conversion en texte.
 set(MUSIC_DIR ${CMAKE_SOURCE_DIR}/assets/music)
+set(PARTITION_DIR ${CMAKE_SOURCE_DIR}/assets/partitions)
 set(MUSIC_ASM ${CMAKE_BINARY_DIR}/generated/music.S)
 configure_file(cmake/music.S.in ${MUSIC_ASM} @ONLY)
 # Le thème des menus, puis trois morceaux par coupe. Même ordre que music.S.in.
 set(MUSIC_FILES "")
 foreach(name theme neon canyon station fonderie chaine fourneau fosse meduse leviathan)
   list(APPEND MUSIC_FILES "${MUSIC_DIR}/${name}.ogg")
+  if(NOT name STREQUAL theme)
+    list(APPEND MUSIC_FILES "${PARTITION_DIR}/${name}.bin")
+  endif()
 endforeach()
 set_source_files_properties(${MUSIC_ASM} PROPERTIES OBJECT_DEPENDS "${MUSIC_FILES}")
 

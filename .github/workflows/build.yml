@@ -66,6 +66,11 @@ jobs:
       - name: Tester
         run: ctest --test-dir build --output-on-failure
 
+      # Les partitions embarquées doivent suivre l'analyse : après un
+      # changement de l'analyse, relancer tools/partitions.sh.
+      - name: Vérifier les partitions des morceaux livrés
+        run: tools/partitions.sh --check
+
       - name: Préparer l'archive
         run: |
           mkdir -p dist/soundwave-linux-x86_64

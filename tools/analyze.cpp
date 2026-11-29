@@ -109,7 +109,7 @@ bool writeImage(const std::string& path, const music::Partition& p, const music:
 } // namespace
 
 int main(int argc, char** argv) {
-    std::string input, clicks, image;
+    std::string input, clicks, image, packed;
     float from = 0.0f, to = -1.0f;
     bool listBeats = false;
     for (int i = 1; i < argc; ++i) {
@@ -119,10 +119,11 @@ int main(int argc, char** argv) {
         else if (a == "--from" && i + 1 < argc) from = float(std::atof(argv[++i]));
         else if (a == "--to" && i + 1 < argc) to = float(std::atof(argv[++i]));
         else if (a == "--beats") listBeats = true;
+        else if (a == "--pack" && i + 1 < argc) packed = argv[++i];
         else input = a;
     }
     if (input.empty()) {
-        std::fprintf(stderr, "usage : analyze morceau.ogg|wav [--clicks sortie.wav] [--image sortie.png] [--from s] [--to s] [--beats]\n");
+        std::fprintf(stderr, "usage : analyze morceau.ogg|wav [--clicks sortie.wav] [--image sortie.png] [--from s] [--to s] [--beats] [--pack partition.bin]\n");
         return 2;
     }
     music::Audio audio;
@@ -136,6 +137,17 @@ int main(int argc, char** argv) {
     const auto start = std::chrono::steady_clock::now();
     const music::Partition p = music::analyze(mono.data(), mono.size(), audio.sampleRate, &trace);
     const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+
+    // Partition empaquetée, telle que le jeu l'embarque pour ses morceaux.
+    if (!packed.empty()) {
+        const std::vector<unsigned char> bytes = music::pack(p);
+        std::FILE* file = std::fopen(packed.c_str(), "wb");
+        if (!file || std::fwrite(bytes.data(), 1, bytes.size(), file) != bytes.size()) {
+            std::fprintf(stderr, "%s : écriture impossible\n", packed.c_str());
+            return 1;
+        }
+        std::fclose(file);
+    }
 
     int perBand[3] = {0, 0, 0};
     for (const music::Onset& o : p.onsets) ++perBand[o.band];

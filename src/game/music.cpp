@@ -25,6 +25,15 @@ extern const unsigned char soundwave_music_6[], soundwave_music_6_end[];
 extern const unsigned char soundwave_music_7[], soundwave_music_7_end[];
 extern const unsigned char soundwave_music_8[], soundwave_music_8_end[];
 extern const unsigned char soundwave_music_9[], soundwave_music_9_end[];
+extern const unsigned char soundwave_partition_0[], soundwave_partition_0_end[];
+extern const unsigned char soundwave_partition_1[], soundwave_partition_1_end[];
+extern const unsigned char soundwave_partition_2[], soundwave_partition_2_end[];
+extern const unsigned char soundwave_partition_3[], soundwave_partition_3_end[];
+extern const unsigned char soundwave_partition_4[], soundwave_partition_4_end[];
+extern const unsigned char soundwave_partition_5[], soundwave_partition_5_end[];
+extern const unsigned char soundwave_partition_6[], soundwave_partition_6_end[];
+extern const unsigned char soundwave_partition_7[], soundwave_partition_7_end[];
+extern const unsigned char soundwave_partition_8[], soundwave_partition_8_end[];
 }
 
 namespace game {
@@ -63,6 +72,19 @@ const music::Partition& Music::partition(int track) {
     track = std::clamp(track, 0, kCount - kFirstTrack - 1);
     if (!done[track]) {
         done[track] = true;
+        // La partition embarquée, calculée une fois sous Linux : tous les
+        // appareils courent ainsi exactement la même piste. L'analyse n'est
+        // qu'un secours.
+        static const Blob kPartitions[kCount - kFirstTrack] = {
+            {soundwave_partition_0, soundwave_partition_0_end}, {soundwave_partition_1, soundwave_partition_1_end},
+            {soundwave_partition_2, soundwave_partition_2_end}, {soundwave_partition_3, soundwave_partition_3_end},
+            {soundwave_partition_4, soundwave_partition_4_end}, {soundwave_partition_5, soundwave_partition_5_end},
+            {soundwave_partition_6, soundwave_partition_6_end}, {soundwave_partition_7, soundwave_partition_7_end},
+            {soundwave_partition_8, soundwave_partition_8_end},
+        };
+        const Blob packed = kPartitions[track];
+        if (music::unpack(packed.begin, static_cast<size_t>(packed.end - packed.begin), partitions[track])) return partitions[track];
+        logWarn("Partition embarquée du morceau %d illisible : analyse", track);
         const Blob b = blob(kFirstTrack + track);
         music::Audio audio;
         std::string error;

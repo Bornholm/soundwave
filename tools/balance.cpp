@@ -109,18 +109,23 @@ int judge(const char* what, const char* const* names, int count,
 int main(int argc, char** argv) {
     ownClock = argc > 1 && std::string(argv[1]) == "--own";
     std::printf("Horloge %s\n", ownClock ? "par joueur" : "commune");
-    // Les pistes mesurées sont celles des morceaux livrés avec le jeu.
-    static const char* const files[sim::kTrackCount] = {"neon.ogg", "canyon.ogg", "station.ogg", "fonderie.ogg", "chaine.ogg", "fourneau.ogg", "fosse.ogg", "meduse.ogg", "leviathan.ogg"};
+    // Les pistes mesurées sont celles des morceaux livrés avec le jeu, à
+    // partir des partitions qu'il embarque.
+    static const char* const files[sim::kTrackCount] = {"neon", "canyon", "station", "fonderie", "chaine", "fourneau", "fosse", "meduse", "leviathan"};
     for (int t = 0; t < sim::kTrackCount; t++) {
-        music::Audio audio;
-        std::string error;
-        const std::string path = std::string(SOUNDWAVE_MUSIC_DIR) + "/" + files[t];
-        if (!music::decodeFile(path, audio, error)) {
-            std::printf("%s : %s\n", path.c_str(), error.c_str());
+        const std::string path = std::string(SOUNDWAVE_MUSIC_DIR) + "/../partitions/" + files[t] + ".bin";
+        std::vector<unsigned char> bytes;
+        if (std::FILE* file = std::fopen(path.c_str(), "rb")) {
+            unsigned char chunk[65536];
+            for (size_t n; (n = std::fread(chunk, 1, sizeof chunk, file)) > 0;) bytes.insert(bytes.end(), chunk, chunk + n);
+            std::fclose(file);
+        }
+        music::Partition partition;
+        if (!music::unpack(bytes.data(), bytes.size(), partition)) {
+            std::printf("%s : partition illisible\n", path.c_str());
             return 1;
         }
-        const std::vector<float> mono = audio.mono();
-        sim::setSong(t, music::analyze(mono.data(), mono.size(), audio.sampleRate));
+        sim::setSong(t, partition);
     }
     std::vector<sim::Track> tracks;
     for (int t = 0; t < sim::kTrackCount; t++) tracks.push_back(sim::Track::make(t));

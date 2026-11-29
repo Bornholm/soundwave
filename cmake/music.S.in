@@ -64,6 +64,61 @@ soundwave_music_8_end:
 soundwave_music_9:
     .incbin "@MUSIC_DIR@/leviathan.ogg"
 soundwave_music_9_end:
+// Partitions des morceaux livrés, calculées une fois : voir tools/partitions.sh.
+    .balign 16
+    .global soundwave_partition_0
+    .global soundwave_partition_0_end
+soundwave_partition_0:
+    .incbin "@PARTITION_DIR@/neon.bin"
+soundwave_partition_0_end:
+    .balign 16
+    .global soundwave_partition_1
+    .global soundwave_partition_1_end
+soundwave_partition_1:
+    .incbin "@PARTITION_DIR@/canyon.bin"
+soundwave_partition_1_end:
+    .balign 16
+    .global soundwave_partition_2
+    .global soundwave_partition_2_end
+soundwave_partition_2:
+    .incbin "@PARTITION_DIR@/station.bin"
+soundwave_partition_2_end:
+    .balign 16
+    .global soundwave_partition_3
+    .global soundwave_partition_3_end
+soundwave_partition_3:
+    .incbin "@PARTITION_DIR@/fonderie.bin"
+soundwave_partition_3_end:
+    .balign 16
+    .global soundwave_partition_4
+    .global soundwave_partition_4_end
+soundwave_partition_4:
+    .incbin "@PARTITION_DIR@/chaine.bin"
+soundwave_partition_4_end:
+    .balign 16
+    .global soundwave_partition_5
+    .global soundwave_partition_5_end
+soundwave_partition_5:
+    .incbin "@PARTITION_DIR@/fourneau.bin"
+soundwave_partition_5_end:
+    .balign 16
+    .global soundwave_partition_6
+    .global soundwave_partition_6_end
+soundwave_partition_6:
+    .incbin "@PARTITION_DIR@/fosse.bin"
+soundwave_partition_6_end:
+    .balign 16
+    .global soundwave_partition_7
+    .global soundwave_partition_7_end
+soundwave_partition_7:
+    .incbin "@PARTITION_DIR@/meduse.bin"
+soundwave_partition_7_end:
+    .balign 16
+    .global soundwave_partition_8
+    .global soundwave_partition_8_end
+soundwave_partition_8:
+    .incbin "@PARTITION_DIR@/leviathan.bin"
+soundwave_partition_8_end:
 #ifndef _WIN32
     .section .note.GNU-stack,"",%progbits
 #endif
