@@ -1,0 +1,363 @@
+// Écrans du classement en ligne : compte, classements, et la ligne de
+// l'écran d'arrivée. Tout est facultatif : sans connexion, le jeu ne change pas.
+#include "game/app.h"
+
+#include "game/countries.h"
+#include "game/i18n.h"
+#include "sim/content.h"
+#include "sim/generate.h"
+#include "sim/replay.h"
+
+#include <SDL3/SDL.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+
+namespace game {
+
+namespace {
+
+using glm::vec2;
+using glm::vec4;
+using gfx::Align;
+using gfx::FontId;
+
+const vec4 kWhite{1.0f, 1.0f, 1.0f, 1.0f};
+const vec4 kCyan{0.25f, 0.92f, 1.0f, 1.0f};
+const vec4 kQuiet{0.7f, 0.75f, 0.9f, 1.0f};
+const vec4 kMagenta{1.0f, 0.28f, 0.86f, 1.0f};
+const vec4 kYellow{1.0f, 0.80f, 0.25f, 1.0f};
+const vec4 kDim{0.75f, 0.82f, 1.0f, 0.75f};
+const float kRow = 96.0f;
+const float kHalf = 360.0f;
+
+// Zones du classement : le monde, les continents, puis le pays du joueur.
+struct Zone {
+    const char* code;
+    const char* label;
+};
+const Zone kContinents[] = {{"AF", "Afrique"},          {"NA", "Amérique du Nord"}, {"SA", "Amérique du Sud"},
+                            {"AS", "Asie"},             {"EU", "Europe"},           {"OC", "Océanie"}};
+constexpr int kContinentCount = 6;
+
+const Country* countryByCode(const std::string& code) {
+    for (int i = 0; i < kCountryCount; i++)
+        if (code == kCountries[i].code) return &kCountries[i];
+    return nullptr;
+}
+
+const char* countryName(const Country& c) {
+    switch (lang()) {
+    case Lang::En: return c.en;
+    case Lang::Es: return c.es;
+    default: return c.fr;
+    }
+}
+
+const short* countryOrder() {
+    switch (lang()) {
+    case Lang::En: return kCountryOrderEn;
+    case Lang::Es: return kCountryOrderEs;
+    default: return kCountryOrderFr;
+    }
+}
+
+// Pays du système, proposé quand le joueur n'en a pas encore choisi.
+std::string systemCountry() {
+    int count = 0;
+    std::string out;
+    if (SDL_Locale** locales = SDL_GetPreferredLocales(&count)) {
+        for (int i = 0; i < count && out.empty(); i++)
+            if (locales[i]->country && countryByCode(locales[i]->country)) out = locales[i]->country;
+        SDL_free(locales);
+    }
+    return out;
+}
+
+// Coupe un texte UTF-8 à un nombre de caractères, sans casser un caractère.
+std::string clip(const char* text, int maxChars) {
+    int chars = 0;
+    const char* p = text;
+    for (; *p; p++) {
+        if ((static_cast<unsigned char>(*p) & 0xC0) == 0x80) continue;
+        if (chars == maxChars) break;
+        chars++;
+    }
+    if (!*p) return text;
+    return std::string(text, static_cast<size_t>(p - text)) + "...";
+}
+
+void formatTime(char* buf, size_t size, float seconds) {
+    const int cs = static_cast<int>(seconds * 100.0f + 0.5f);
+    std::snprintf(buf, size, "%d:%02d.%02d", cs / 6000, (cs / 100) % 60, cs % 100);
+}
+
+} // namespace
+
+// --- Connexion
+
+void App::startSignIn(bool publishAfter) {
+    publishAfterSignIn = publishAfter;
+    online.signOut();
+    google.start();
+}
+
+void App::updateOnline() {
+    std::string idToken, error;
+    if (google.take(idToken, error)) {
+        if (!idToken.empty()) online.signIn(idToken);
+        else signInError = error;
+    }
+    // Connexion aboutie : la course en attente part, et un pseudo provisoire
+    // laisse place à celui que le joueur choisit, prérempli avec son pseudo
+    // local. Rien n'est envoyé sans sa validation.
+    const bool signedIn = online.signedIn();
+    if (signedIn && !wasSignedIn) {
+        signInError.clear();
+        if (publishAfterSignIn) publishLastRun();
+        publishAfterSignIn = false;
+        if (online.player().name.rfind("Pilote", 0) == 0 && (screen == Screen::Account || screen == Screen::Race)) {
+            std::snprintf(nameDraft, sizeof(nameDraft), "%s", playerName);
+            if (window) SDL_StartTextInput(window);
+            nameReturn = Screen::Account;
+            go(Screen::Name);
+        }
+    }
+    wasSignedIn = signedIn;
+}
+
+// --- Compte
+
+void App::drawAccount() {
+    char buf[160];
+    ui.title({800.0f, 96.0f}, "COMPTE", 64.0f);
+    const float left = 420.0f, right = 1180.0f, top = 250.0f;
+    const Online::Busy busy = online.busy();
+    const bool signingIn = google.busy() || busy == Online::Busy::SignIn;
+
+    if (!online.signedIn()) {
+        ui.text({800.0f, 200.0f}, "Le classement en ligne est facultatif : sans compte, le jeu ne change pas.", 22.0f, kDim);
+        ui.text({800.0f, 236.0f}, "Connecté, vos courses solo rejoignent le classement mondial.", 22.0f, kDim);
+        const bool can = GoogleSignIn::available() && !signingIn;
+        if (ui.button({800.0f, 340.0f}, {340.0f, 44.0f}, signingIn ? "CONNEXION..." : "SE CONNECTER AVEC GOOGLE", can, kCyan))
+            startSignIn(false);
+        if (!GoogleSignIn::available())
+            ui.text({800.0f, 410.0f}, "Connexion indisponible dans cette version du jeu", 20.0f, kQuiet);
+        else if (google.busy())
+            ui.text({800.0f, 410.0f}, "Terminez la connexion dans votre navigateur", 20.0f, kQuiet);
+        const std::string& error = !signInError.empty() ? signInError : online.lastError();
+        if (!error.empty() && !signingIn) ui.text({800.0f, 446.0f}, tr(error.c_str()), 20.0f, kMagenta);
+        if (ui.selector({800.0f, 520.0f}, kHalf, "À L'ARRIVÉE", online.hideInvite ? "Ne rien proposer" : "Proposer de publier") != 0) {
+            online.hideInvite = !online.hideInvite;
+            online.saveSettings();
+        }
+        if (ui.button({800.0f, 640.0f}, {400.0f, 40.0f}, "RETOUR", !signingIn, kQuiet) || (ui.in.back && !signingIn)) {
+            go(accountReturn);
+        }
+        if (ui.in.back && google.busy()) google.cancel();
+        return;
+    }
+
+    if (confirmDelete) {
+        ui.text({800.0f, 260.0f}, "Supprimer le compte, le pseudo, le pays et tous les scores en ligne ?", 24.0f, kWhite);
+        ui.text({800.0f, 300.0f}, "Les records et fantômes de cet appareil restent.", 20.0f, kDim);
+        if (ui.button({590.0f, 400.0f}, {190.0f, 40.0f}, busy == Online::Busy::Delete ? "..." : "SUPPRIMER", busy == Online::Busy::None, kMagenta))
+            online.deleteAccount();
+        if (ui.button({1010.0f, 400.0f}, {190.0f, 40.0f}, "ANNULER", true, kQuiet) || ui.in.back) confirmDelete = false;
+        if (!online.signedIn()) confirmDelete = false;
+        if (!online.lastError().empty()) ui.text({800.0f, 480.0f}, tr(online.lastError().c_str()), 20.0f, kMagenta);
+        return;
+    }
+
+    float y = top;
+    if (ui.link({left, y}, kHalf, "PSEUDO", online.player().name.c_str())) {
+        std::snprintf(nameDraft, sizeof(nameDraft), "%s", online.player().name.c_str());
+        if (window) SDL_StartTextInput(window);
+        nameReturn = Screen::Account;
+        go(Screen::Name);
+        return;
+    }
+    y += kRow;
+    // Pays : facultatif, « Aucun » d'abord, puis les pays dans l'ordre
+    // alphabétique de la langue du jeu. Le pays du système est proposé.
+    const Country* current = countryByCode(online.player().country);
+    const char* countryLabel = current ? countryName(*current) : tr("Aucun");
+    if (int d = ui.selector({left, y}, kHalf, "PAYS", countryLabel); d != 0 && busy == Online::Busy::None) {
+        const short* order = countryOrder();
+        int at = -1; // -1 : aucun
+        for (int i = 0; current && i < kCountryCount; i++)
+            if (&kCountries[order[i]] == current) at = i;
+        if (!current && d > 0) {
+            // Premier pas : le pays du système, s'il est connu.
+            const Country* guess = countryByCode(systemCountry());
+            for (int i = 0; guess && i < kCountryCount; i++)
+                if (&kCountries[order[i]] == guess) at = i - 1;
+        }
+        at = (at + 1 + d + kCountryCount + 1) % (kCountryCount + 1) - 1;
+        online.saveProfile(online.player().name, at < 0 ? "" : kCountries[order[at]].code);
+    }
+    y += kRow;
+    if (ui.selector({left, y}, kHalf, "PUBLIER MES COURSES", online.publish ? "Oui" : "Non") != 0) {
+        online.publish = !online.publish;
+        online.saveSettings();
+    }
+    float bottom = y + kRow;
+
+    y = top;
+    ui.text({right, y + 8.0f}, "CODE DE SUPPRESSION", 22.0f, kDim);
+    ui.text({right, y + 48.0f}, online.player().deletionCode.c_str(), 34.0f, kWhite, Align::Center, FontId::Bold);
+    ui.text({right, y + 84.0f}, "À saisir sur la page de suppression, sans le jeu", 18.0f, kQuiet);
+    y += kRow + 40.0f;
+    if (online.queued() > 0) {
+        std::snprintf(buf, sizeof(buf), tr("%d course(s) en attente d'envoi"), online.queued());
+        ui.text({right, y}, buf, 20.0f, kQuiet);
+    }
+    if (busy == Online::Busy::Profile) ui.text({800.0f, bottom - 30.0f}, "Enregistrement...", 20.0f, kQuiet);
+    else if (!online.lastError().empty()) ui.text({800.0f, bottom - 30.0f}, tr(online.lastError().c_str()), 20.0f, kMagenta);
+
+    if (ui.button({500.0f, bottom + 14.0f}, {200.0f, 40.0f}, "SE DÉCONNECTER", true, kQuiet)) online.signOut();
+    if (ui.button({800.0f, bottom + 14.0f}, {200.0f, 40.0f}, "SUPPRIMER", true, kMagenta)) confirmDelete = true;
+    if (ui.button({1100.0f, bottom + 14.0f}, {200.0f, 40.0f}, "RETOUR", true, kQuiet) || ui.in.back) go(accountReturn);
+}
+
+// --- Classements
+
+std::string App::boardSongHash(int song) {
+    if (song < sim::kTrackCount) {
+        if (boardHashes[song].empty()) boardHashes[song] = Online::songHash(music::pack(Music::partition(song)));
+        return boardHashes[song];
+    }
+    return Online::songHash(music::pack(sim::song(sim::kCustomTrack)));
+}
+
+void App::drawBoard() {
+    char buf[160];
+    ui.title({800.0f, 80.0f}, "CLASSEMENT", 56.0f);
+    // Morceaux : ceux du jeu, puis le morceau perso chargé s'il y en a un.
+    const bool custom = !songs.loadedPath.empty();
+    const int songCount = sim::kTrackCount + (custom ? 1 : 0);
+    // À l'ouverture : le morceau choisi dans le jeu.
+    if (!boardRequested) boardSong = track < sim::kTrackCount ? track : sim::kTrackCount;
+    boardSong = std::clamp(boardSong, 0, songCount - 1);
+    const float left = 420.0f, right = 1180.0f, half = 330.0f;
+    float y = 170.0f;
+    const char* songName = boardSong < sim::kTrackCount ? tr(sim::trackInfo(boardSong).name) : sim::trackInfo(sim::kCustomTrack).name;
+    if (int d = ui.selector({left, y}, half, "MORCEAU", clip(songName, 18).c_str()); d != 0)
+        boardSong = (boardSong + d + songCount) % songCount;
+    static const char* const kLevels[] = {"Facile", "Normale", "Difficile"};
+    if (int d = ui.selector({right, y}, half, "DIFFICULTÉ", kLevels[boardDifficulty]); d != 0)
+        boardDifficulty = (boardDifficulty + d + 3) % 3;
+    y += 76.0f;
+    if (int d = ui.selector({left, y}, half, "VAISSEAU", boardShip < 0 ? tr("Tous") : sim::shipStats(boardShip).name); d != 0)
+        boardShip = (boardShip + 1 + d + sim::kShipCount + 1) % (sim::kShipCount + 1) - 1;
+    // Zones : le monde, les continents, puis le pays du joueur s'il en a un.
+    const Country* mine = online.signedIn() ? countryByCode(online.player().country) : nullptr;
+    const int zoneCount = 1 + kContinentCount + (mine ? 1 : 0);
+    boardZone = std::clamp(boardZone, 0, zoneCount - 1);
+    const char* zoneName = boardZone == 0 ? tr("Monde") : boardZone <= kContinentCount ? tr(kContinents[boardZone - 1].label) : countryName(*mine);
+    if (int d = ui.selector({right, y}, half, "ZONE", zoneName); d != 0) boardZone = (boardZone + d + zoneCount) % zoneCount;
+
+    BoardQuery q;
+    q.song = boardSongHash(boardSong);
+    q.difficulty = boardDifficulty;
+    q.ship = boardShip;
+    if (boardZone > 0 && boardZone <= kContinentCount) q.continent = kContinents[boardZone - 1].code;
+    else if (boardZone > kContinentCount && mine) q.country = mine->code;
+    if (!boardRequested || !(q == boardQuery)) {
+        boardQuery = q;
+        boardRequested = true;
+        online.requestBoard(q);
+    }
+
+    // Tableau : place, pseudo, pays, vaisseau, score, temps.
+    const BoardView& b = online.board();
+    const float x0 = 300.0f, tableTop = 330.0f, line = 36.0f;
+    auto row = [&](float ry, const OnlineEntry& e, vec4 color) {
+        std::snprintf(buf, sizeof(buf), "%d", e.position);
+        ui.text({x0 + 40.0f, ry}, buf, 24.0f, color, Align::Right, FontId::Bold);
+        ui.text({x0 + 70.0f, ry}, e.name.c_str(), 24.0f, color, Align::Left);
+        ui.text({x0 + 520.0f, ry}, e.country.c_str(), 22.0f, kDim, Align::Left);
+        ui.text({x0 + 600.0f, ry}, sim::shipStats(std::clamp(e.ship, 0, sim::kShipCount - 1)).name, 22.0f, kDim, Align::Left);
+        std::snprintf(buf, sizeof(buf), "%d", e.score);
+        ui.text({x0 + 880.0f, ry}, buf, 24.0f, color, Align::Right, FontId::Bold);
+        formatTime(buf, sizeof(buf), e.time);
+        ui.text({x0 + 1000.0f, ry}, buf, 22.0f, kDim, Align::Right);
+    };
+    ui.panel({800.0f, tableTop + 186.0f}, {560.0f, 214.0f});
+    ui.text({x0 + 70.0f, tableTop - 6.0f}, "PILOTE", 18.0f, kQuiet, Align::Left);
+    ui.text({x0 + 880.0f, tableTop - 6.0f}, "SCORE", 18.0f, kQuiet, Align::Right);
+    ui.text({x0 + 1000.0f, tableTop - 6.0f}, "TEMPS", 18.0f, kQuiet, Align::Right);
+    float ry = tableTop + line;
+    if (b.loading) {
+        ui.text({800.0f, ry + 60.0f}, "Chargement...", 24.0f, kQuiet);
+    } else if (b.failed) {
+        ui.text({800.0f, ry + 60.0f}, "Classement injoignable", 24.0f, kMagenta);
+    } else if (b.entries.empty()) {
+        ui.text({800.0f, ry + 60.0f}, "Personne encore : à vous de jouer", 24.0f, kQuiet);
+    }
+    bool meShown = false;
+    for (size_t i = 0; i < b.entries.size() && i < 10; i++) {
+        const bool me = b.hasMe && b.entries[i].position == b.me.position;
+        meShown = meShown || me;
+        row(ry, b.entries[i], me ? kYellow : kWhite);
+        ry += line;
+    }
+    if (b.hasMe && !meShown) {
+        ui.text({800.0f, ry - 8.0f}, "...", 22.0f, kQuiet);
+        row(ry + line * 0.6f, b.me, kYellow);
+    }
+
+    const float bottom = 800.0f;
+    if (!online.signedIn()) {
+        if (ui.button({590.0f, bottom}, {190.0f, 38.0f}, "Y FIGURER", true, kCyan)) {
+            accountReturn = Screen::Board;
+            go(Screen::Account);
+        }
+        if (ui.button({1010.0f, bottom}, {190.0f, 38.0f}, "RETOUR", true, kQuiet) || ui.in.back) go(Screen::Main);
+    } else {
+        ui.text({800.0f, bottom - 54.0f}, "Comptent les courses solo à trois adversaires aux personnalités variées", 18.0f, kQuiet);
+        if (ui.button({800.0f, bottom}, {190.0f, 38.0f}, "RETOUR", true, kQuiet) || ui.in.back) go(Screen::Main);
+    }
+}
+
+// --- Écran d'arrivée
+
+void App::drawArrivalOnline() {
+    if (lastRun.journal.empty()) return;
+    char buf[128];
+    const vec2 at{800.0f, 668.0f};
+    if (online.signedIn() && lastRun.sent) {
+        const SubmitStatus& s = online.lastSubmit();
+        switch (s.state) {
+        case SubmitStatus::Pending: ui.text(at, "Envoi au classement en ligne...", 20.0f, kQuiet); break;
+        case SubmitStatus::Done:
+            if (!s.best) {
+                ui.text(at, "Votre record en ligne tient toujours", 20.0f, kQuiet);
+            } else if (s.position > 0) {
+                std::snprintf(buf, sizeof(buf), tr(s.best ? "Nouveau record en ligne : %de mondial" : "Classement en ligne : %de mondial"),
+                              s.position);
+                ui.text(at, buf, 22.0f, s.best ? kYellow : kQuiet);
+            }
+            break;
+        case SubmitStatus::Unranked: ui.text(at, "Course hors classement en ligne", 20.0f, kQuiet); break;
+        case SubmitStatus::Rejected: ui.text(at, "Course refusée par le classement", 20.0f, kMagenta); break;
+        default: break;
+        }
+        return;
+    }
+    if (online.signedIn() || !online.hideInvite) {
+        // Une ligne discrète, jamais une fenêtre : le joueur peut l'ignorer.
+        if (ui.button(at, {190.0f, 26.0f}, "PUBLIER CE SCORE EN LIGNE", true, kQuiet)) {
+            if (online.signedIn()) {
+                publishLastRun();
+            } else {
+                accountReturn = Screen::Race;
+                go(Screen::Account);
+                if (GoogleSignIn::available()) startSignIn(true);
+            }
+        }
+    }
+}
+
+} // namespace game

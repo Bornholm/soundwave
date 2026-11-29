@@ -3,6 +3,8 @@
 #include "core/update.h"
 #include "game/records.h"
 #include "game/music.h"
+#include "game/online.h"
+#include "game/signin.h"
 #include "game/race.h"
 #include "game/settings.h"
 #include "game/songs.h"
@@ -19,7 +21,7 @@ struct SDL_Window;
 
 namespace game {
 
-enum class Screen { Main, Options, Keys, Tutorial, Solo, Songs, Cups, CupTable, Multi, Address, Name, Lobby, Race };
+enum class Screen { Main, Options, Keys, Tutorial, Solo, Songs, Cups, CupTable, Multi, Address, Name, Lobby, Race, Account, Board };
 
 // Une coupe en cours : trois courses, des points selon la place, et le score
 // du joueur cumulé pour la note finale. Le classement est tenu par nom, ce qui
@@ -90,6 +92,33 @@ struct App {
     int clientCupSeen = 0; // client : nombre de courses de coupe attendu au classement
     int cupChoice = 0;  // coupe choisie dans le menu des coupes
     core::UpdateCheck updates; // Windows et Linux : nouvelle version publiée
+    Online online;             // classement en ligne
+    // Dernière course solo classée, gardée pour la publier après une connexion
+    // faite depuis l'écran d'arrivée.
+    struct RankedRun {
+        std::vector<uint8_t> journal;
+        std::vector<uint8_t> partition; // morceau du joueur seulement
+        std::string title;
+        bool sent = false;
+    } lastRun;
+    void publishLastRun();
+    // Connexion et écrans du classement en ligne (app_online.cpp).
+    GoogleSignIn google;
+    bool publishAfterSignIn = false; // publier la course en attente une fois connecté
+    bool wasSignedIn = false;
+    std::string signInError;
+    bool confirmDelete = false;
+    Screen accountReturn = Screen::Options;
+    int boardSong = 0, boardDifficulty = 2, boardShip = -1, boardZone = 0;
+    BoardQuery boardQuery;
+    bool boardRequested = false;
+    std::string boardHashes[sim::kTrackCount];
+    void startSignIn(bool publishAfter);
+    void updateOnline();
+    void drawAccount();
+    void drawBoard();
+    void drawArrivalOnline();
+    std::string boardSongHash(int song);
     int keyCapture = -1;
     // Tutoriel : page affichée, et état de sa scène au début de la boucle.
     int tutorialIndex = 0;

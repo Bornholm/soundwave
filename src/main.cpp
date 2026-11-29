@@ -340,6 +340,8 @@ int runHeadless(const Options& opt) {
     } else {
         if (opt.screen == "solo") app.screen = game::Screen::Solo;
         else if (opt.screen == "options") app.screen = game::Screen::Options;
+        else if (opt.screen == "compte") app.screen = game::Screen::Account;
+        else if (opt.screen == "classement") app.screen = game::Screen::Board;
         else if (opt.screen == "tutoriel") app.openTutorial(opt.page);
         else if (opt.screen == "clavier") app.screen = game::Screen::Keys;
         else if (opt.screen == "morceaux") app.screen = game::Screen::Songs;

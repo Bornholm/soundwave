@@ -2,6 +2,7 @@
 
 #include "core/log.h"
 #include "game/i18n.h"
+#include "sim/generate.h"
 
 #include <SDL3/SDL.h>
 
@@ -222,12 +223,19 @@ bool App::useSongFile(const std::string& path) {
     return true;
 }
 
+void App::publishLastRun() {
+    if (lastRun.journal.empty() || lastRun.sent) return;
+    online.submit(lastRun.journal, lastRun.partition, lastRun.title);
+    lastRun.sent = true;
+}
+
 void App::init(int startTrack) {
     songs.scan();
     track = std::clamp(startTrack, 0, sim::kSongSlots - 1);
     songIndex = track < sim::kTrackCount ? track : sim::kTrackCount;
     settings.load();
     records.load();
+    online.init();
     setLang(settings.lang != Lang::Count ? settings.lang : systemLang());
     setButtonsSwapped(settings.swapButtons);
 #if defined(SOUNDWAVE_UPDATE_CHECK) && defined(SOUNDWAVE_VERSION)
@@ -264,6 +272,8 @@ void App::go(Screen next) {
     screen = next;
     screenSince = now;
     confirmQuit = false;
+    confirmDelete = false;
+    if (next == Screen::Board) boardRequested = false;
     ui.reset();
 }
 
@@ -613,6 +623,8 @@ void App::leaveNetwork() {
 void App::update(double time, float dt, const Controls& controls, const UiInput& input,
                  glm::vec2 screenSize, const gfx::FontAtlas& fonts) {
     now = time;
+    online.update(time);
+    updateOnline();
     race.lightDecor = settings.effectiveQuality() == 0;
     // Travail en attente : le message de chargement a eu une image pour
     // s'afficher, on peut bloquer.
@@ -770,6 +782,18 @@ void App::update(double time, float dt, const Controls& controls, const UiInput&
         if (race.scored && !scoreSaved) {
             scoreSaved = true;
             if (net.role == net::Role::Off && !race.autopilot) {
+                // Classement en ligne : seule une course solo en configuration
+                // standard compte. Elle part si le joueur est connecté, sinon
+                // elle attend qu'il le fasse depuis l'écran d'arrivée.
+                lastRun = RankedRun{};
+                if (race.recordGhost && sim::isRanked(race.config, race.localIndex)) {
+                    lastRun.journal = race.finishedReplay();
+                    if (race.config.track == sim::kCustomTrack) {
+                        lastRun.partition = music::pack(sim::song(sim::kCustomTrack));
+                        lastRun.title = sim::trackInfo(sim::kCustomTrack).name;
+                    }
+                    if (online.signedIn() && online.publish) publishLastRun();
+                }
                 const std::string key = raceSongKey();
                 race.bestScore = records.get(key);
                 race.newRecord = records.submit(key, race.score.total);
@@ -808,6 +832,7 @@ void App::update(double time, float dt, const Controls& controls, const UiInput&
             go(Screen::Main);
         };
         if (over) {
+            if (net.role == net::Role::Off && !cupRun.active) drawArrivalOnline();
             const bool autoLeave = autoPlay && race.world.raceTime > race.world.vehicles[race.localIndex].finishTime + 3.0f;
             if (ui.button({800.0f, 606.0f}, {190.0f, 38.0f}, "CONTINUER", true, kYellow) || autoLeave) {
                 if (net.role == net::Role::Host) {
@@ -1043,7 +1068,11 @@ void App::drawMenus(glm::vec2) {
             go(Screen::Multi);
         }
         // Tutoriel : mis en avant tant qu'il n'a jamais été ouvert.
-        if (ui.button({510.0f, 726.0f}, {135.0f, 38.0f}, "TUTORIEL", true, settings.tutorialSeen ? kQuiet : kCyan)) {
+        if (ui.button({655.0f, 726.0f}, {135.0f, 38.0f}, "CLASSEMENT", true, kQuiet)) {
+            go(Screen::Board);
+            return;
+        }
+        if (ui.button({365.0f, 726.0f}, {135.0f, 38.0f}, "TUTORIEL", true, settings.tutorialSeen ? kQuiet : kCyan)) {
             if (!settings.tutorialSeen) {
                 settings.tutorialSeen = true;
                 settings.save();
@@ -1051,8 +1080,8 @@ void App::drawMenus(glm::vec2) {
             openTutorial(0);
             return;
         }
-        if (ui.button({800.0f, 726.0f}, {135.0f, 38.0f}, "OPTIONS", true, kQuiet)) go(Screen::Options);
-        if (ui.button({1090.0f, 726.0f}, {135.0f, 38.0f}, "QUITTER", true, kQuiet)) quit = true;
+        if (ui.button({945.0f, 726.0f}, {135.0f, 38.0f}, "OPTIONS", true, kQuiet)) go(Screen::Options);
+        if (ui.button({1235.0f, 726.0f}, {135.0f, 38.0f}, "QUITTER", true, kQuiet)) quit = true;
         if (ui.in.back) quit = true;
         // Nouvelle version trouvée au démarrage : un lien vers sa page.
         if (const std::string latest = updates.available(); !latest.empty()) {
@@ -1076,6 +1105,15 @@ void App::drawMenus(glm::vec2) {
 
     if (screen == Screen::Tutorial) {
         drawTutorial();
+        return;
+    }
+
+    if (screen == Screen::Account) {
+        drawAccount();
+        return;
+    }
+    if (screen == Screen::Board) {
+        drawBoard();
         return;
     }
 
@@ -1126,6 +1164,13 @@ void App::drawMenus(glm::vec2) {
         if (ui.selector({left, y}, kHalf, "FANTÔME", settings.ghost ? "Affiché" : "Masqué") != 0) {
             settings.ghost = !settings.ghost;
             settings.save();
+        }
+        y += kRow;
+        // Classement en ligne, facultatif.
+        if (ui.link({left, y}, kHalf, "COMPTE", online.signedIn() ? online.player().name.c_str() : tr("Non connecté"))) {
+            accountReturn = Screen::Options;
+            go(Screen::Account);
+            return;
         }
         float bottom = y + kRow;
 
@@ -1565,6 +1610,12 @@ void App::drawMenus(glm::vec2) {
         bool blank = true;
         for (const char* p = nameDraft; *p; p++) blank = blank && *p == ' ';
         if (ui.button({975.0f, 356.0f}, {165.0f, 42.0f}, "VALIDER", !blank, kYellow) || (ui.in.accept && !blank)) {
+            // Pseudo du classement en ligne : c'est le serveur qui le garde.
+            if (nameReturn == Screen::Account) {
+                online.saveProfile(nameDraft, online.player().country);
+                leave();
+                return;
+            }
             std::snprintf(playerName, sizeof(playerName), "%s", nameDraft);
             std::snprintf(settings.name, sizeof(settings.name), "%s", playerName);
             settings.save();

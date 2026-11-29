@@ -1,0 +1,368 @@
+#include "game/online.h"
+
+#include "core/json.h"
+#include "core/log.h"
+#include "sim/sha256.h"
+
+#include <SDL3/SDL.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+
+#ifndef SOUNDWAVE_SERVER_URL
+#define SOUNDWAVE_SERVER_URL "https://soundwave.dev.lookingfora.name"
+#endif
+#ifndef SOUNDWAVE_VERSION
+#define SOUNDWAVE_VERSION "dev"
+#endif
+
+namespace game {
+
+namespace {
+
+constexpr const char* kServer = SOUNDWAVE_SERVER_URL;
+constexpr double kRetryDelay = 60.0; // secondes avant de réessayer après une panne
+constexpr size_t kMaxQueue = 50;     // au-delà, les plus anciennes sont abandonnées
+
+const char* platformName() {
+#if defined(__ANDROID__)
+    return "android";
+#elif defined(_WIN32)
+    return "windows";
+#else
+    return "linux";
+#endif
+}
+
+std::vector<uint8_t> loadFile(const std::string& path) {
+    size_t size = 0;
+    void* data = SDL_LoadFile(path.c_str(), &size);
+    if (!data) return {};
+    std::vector<uint8_t> out(static_cast<uint8_t*>(data), static_cast<uint8_t*>(data) + size);
+    SDL_free(data);
+    return out;
+}
+
+bool saveFile(const std::string& path, const void* data, size_t size) {
+    return SDL_SaveFile(path.c_str(), data, size);
+}
+
+std::string hex(const uint8_t* data, size_t size) {
+    static const char digits[] = "0123456789abcdef";
+    std::string out;
+    for (size_t i = 0; i < size; i++) {
+        out += digits[data[i] >> 4];
+        out += digits[data[i] & 15];
+    }
+    return out;
+}
+
+// Paramètre d'URL, encodé.
+std::string urlEncode(const std::string& s) {
+    std::string out;
+    for (const unsigned char c : s) {
+        if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
+            out += static_cast<char>(c);
+        } else {
+            char buf[4];
+            std::snprintf(buf, sizeof buf, "%%%02X", c);
+            out += buf;
+        }
+    }
+    return out;
+}
+
+OnlineEntry readEntry(const core::Json& j) {
+    OnlineEntry e;
+    e.position = j["position"].asInt();
+    e.name = j["name"].asString();
+    e.country = j["country"].asString();
+    e.ship = j["ship"].asInt();
+    e.score = j["score"].asInt();
+    e.time = static_cast<float>(j["time"].asNumber());
+    return e;
+}
+
+} // namespace
+
+std::string Online::songHash(const std::vector<uint8_t>& partition) {
+    const auto sum = sim::sha256(partition.data(), partition.size());
+    return hex(sum.data(), sum.size());
+}
+
+void Online::init() {
+    char* pref = SDL_GetPrefPath("soundwave", "soundwave");
+    if (!pref) return;
+    dir_ = pref;
+    SDL_free(pref);
+    const std::vector<uint8_t> saved = loadFile(dir_ + "online.json");
+    bool ok = false;
+    const core::Json j = core::Json::parse(std::string(saved.begin(), saved.end()), &ok);
+    if (ok) {
+        token_ = j["token"].asString();
+        publish = j["publish"].asBool(true);
+        hideInvite = j["hideInvite"].asBool(false);
+        if (j.has("player")) {
+            const core::Json& p = j["player"];
+            player_.id = p["id"].asInt64();
+            player_.name = p["name"].asString();
+            player_.country = p["country"].asString();
+            player_.continent = p["continent"].asString();
+            player_.deletionCode = p["deletionCode"].asString();
+        }
+    }
+    // File des courses à envoyer, de la plus ancienne à la plus récente.
+    const std::string queueDir = dir_ + "pending/";
+    SDL_CreateDirectory(queueDir.c_str());
+    int count = 0;
+    char** files = SDL_GlobDirectory(queueDir.c_str(), "*.swrp", 0, &count);
+    std::vector<std::string> names;
+    for (int i = 0; files && i < count; i++) names.emplace_back(files[i]);
+    SDL_free(files);
+    std::sort(names.begin(), names.end());
+    for (const std::string& name : names) {
+        Pending p;
+        p.file = name.substr(0, name.size() - 5);
+        p.journal = loadFile(queueDir + name);
+        p.partition = loadFile(queueDir + p.file + ".bin");
+        const std::vector<uint8_t> title = loadFile(queueDir + p.file + ".txt");
+        p.title.assign(title.begin(), title.end());
+        if (!p.journal.empty()) queue_.push_back(std::move(p));
+    }
+    if (!queue_.empty()) logInfo("Classement : %d course(s) en attente d'envoi", static_cast<int>(queue_.size()));
+}
+
+void Online::saveSession() const {
+    if (dir_.empty()) return;
+    std::string json = "{\"token\":" + core::Json::quote(token_) + ",\"publish\":" + (publish ? "true" : "false") +
+                       ",\"hideInvite\":" + (hideInvite ? "true" : "false");
+    if (!token_.empty()) {
+        json += ",\"player\":{\"id\":" + std::to_string(player_.id) + ",\"name\":" + core::Json::quote(player_.name) +
+                ",\"country\":" + core::Json::quote(player_.country) + ",\"continent\":" + core::Json::quote(player_.continent) +
+                ",\"deletionCode\":" + core::Json::quote(player_.deletionCode) + "}";
+    }
+    json += "}";
+    saveFile(dir_ + "online.json", json.data(), json.size());
+}
+
+void Online::saveSettings() const { saveSession(); }
+
+core::HttpRequest Online::request(const char* method, const std::string& path) const {
+    core::HttpRequest req;
+    req.method = method;
+    req.url = std::string(kServer) + path;
+    if (!token_.empty()) req.headers.emplace_back("Authorization", "Bearer " + token_);
+    req.headers.emplace_back("X-Soundwave-Platform", platformName());
+    req.headers.emplace_back("X-Soundwave-Version", SOUNDWAVE_VERSION);
+    return req;
+}
+
+void Online::readPlayer(const std::string& json) {
+    const core::Json p = core::Json::parse(json);
+    player_.id = p["id"].asInt64();
+    player_.name = p["name"].asString();
+    player_.country = p["country"].asString();
+    player_.continent = p["continent"].asString();
+    player_.deletionCode = p["deletionCode"].asString();
+}
+
+// --- Session et profil
+
+void Online::signIn(const std::string& idToken) {
+    if (busy_ != Busy::None) return;
+    busy_ = Busy::SignIn;
+    error_.clear();
+    core::HttpRequest req = request("POST", "/v1/auth/google");
+    req.headers.emplace_back("Content-Type", "application/json");
+    const std::string body = "{\"idToken\":" + core::Json::quote(idToken) + "}";
+    req.body.assign(body.begin(), body.end());
+    http_.send(req, [this](const core::HttpResponse& res) {
+        busy_ = Busy::None;
+        const core::Json j = core::Json::parse(res.text());
+        if (!res.ok()) {
+            const std::string code = j["code"].asString();
+            error_ = res.status == 0 ? "Serveur injoignable" : code == "banned" ? "Compte suspendu" : "Connexion refusée";
+            logWarn("Classement : connexion refusée (%d) %s", res.status, error_.c_str());
+            return;
+        }
+        token_ = j["token"].asString();
+        const core::Json& p = j["player"];
+        player_.id = p["id"].asInt64();
+        player_.name = p["name"].asString();
+        player_.country = p["country"].asString();
+        player_.continent = p["continent"].asString();
+        player_.deletionCode = p["deletionCode"].asString();
+        saveSession();
+        logInfo("Classement : connecté en tant que %s", player_.name.c_str());
+    });
+}
+
+void Online::signOut() {
+    token_.clear();
+    player_ = {};
+    saveSession();
+}
+
+void Online::saveProfile(const std::string& name, const std::string& country) {
+    if (busy_ != Busy::None || !signedIn()) return;
+    busy_ = Busy::Profile;
+    error_.clear();
+    core::HttpRequest req = request("PATCH", "/v1/me");
+    req.headers.emplace_back("Content-Type", "application/json");
+    const std::string body = "{\"name\":" + core::Json::quote(name) + ",\"country\":" + core::Json::quote(country) + "}";
+    req.body.assign(body.begin(), body.end());
+    http_.send(req, [this](const core::HttpResponse& res) {
+        busy_ = Busy::None;
+        if (!res.ok()) {
+            const std::string code = core::Json::parse(res.text())["code"].asString();
+            error_ = code == "name_taken"      ? "Pseudo déjà pris"
+                     : code == "invalid_name"  ? "Pseudo de 3 à 16 caractères"
+                     : res.status == 0         ? "Serveur injoignable"
+                                               : "Profil refusé";
+            return;
+        }
+        readPlayer(res.text());
+        saveSession();
+    });
+}
+
+void Online::deleteAccount() {
+    if (busy_ != Busy::None || !signedIn()) return;
+    busy_ = Busy::Delete;
+    error_.clear();
+    http_.send(request("DELETE", "/v1/me"), [this](const core::HttpResponse& res) {
+        busy_ = Busy::None;
+        if (res.status == 204 || res.status == 401) {
+            signOut();
+            return;
+        }
+        error_ = res.status == 0 ? "Serveur injoignable" : "Suppression impossible";
+    });
+}
+
+// --- Classements
+
+void Online::requestBoard(const BoardQuery& query) {
+    if (board_.query == query && board_.loading) return;
+    board_ = BoardView{};
+    board_.query = query;
+    board_.loading = true;
+    const int serial = ++boardSerial_;
+    std::string path = "/v1/boards/" + query.song + "?difficulty=" + std::to_string(query.difficulty) +
+                       "&ship=" + std::to_string(query.ship);
+    if (!query.country.empty()) path += "&country=" + urlEncode(query.country);
+    else if (!query.continent.empty()) path += "&continent=" + urlEncode(query.continent);
+    http_.send(request("GET", path), [this, serial](const core::HttpResponse& res) {
+        if (serial != boardSerial_) return; // une demande plus récente l'a remplacée
+        board_.loading = false;
+        bool ok = false;
+        const core::Json j = core::Json::parse(res.text(), &ok);
+        if (!res.ok() || !ok) {
+            board_.failed = true;
+            return;
+        }
+        for (size_t i = 0; i < j["entries"].size(); i++) board_.entries.push_back(readEntry(j["entries"][i]));
+        if (j.has("me")) {
+            board_.hasMe = true;
+            board_.me = readEntry(j["me"]);
+        }
+    });
+}
+
+// --- Courses
+
+void Online::submit(const std::vector<uint8_t>& journal, const std::vector<uint8_t>& partition, const std::string& title) {
+    if (dir_.empty() || journal.empty()) return;
+    for (Pending& p : queue_) p.latest = false;
+    Pending p;
+    char name[32];
+    std::snprintf(name, sizeof name, "%016llx", static_cast<unsigned long long>(SDL_GetTicksNS()));
+    p.file = name;
+    p.journal = journal;
+    p.partition = partition;
+    p.title = title;
+    p.latest = true;
+    const std::string base = dir_ + "pending/" + p.file;
+    saveFile(base + ".swrp", journal.data(), journal.size());
+    if (!partition.empty()) saveFile(base + ".bin", partition.data(), partition.size());
+    if (!title.empty()) saveFile(base + ".txt", title.data(), title.size());
+    queue_.push_back(std::move(p));
+    while (queue_.size() > kMaxQueue) dropFirst();
+    submit_ = SubmitStatus{};
+    submit_.state = SubmitStatus::Pending;
+    retryAt_ = 0.0;
+}
+
+void Online::dropFirst() {
+    if (queue_.empty()) return;
+    const std::string base = dir_ + "pending/" + queue_.front().file;
+    SDL_RemovePath((base + ".swrp").c_str());
+    SDL_RemovePath((base + ".bin").c_str());
+    SDL_RemovePath((base + ".txt").c_str());
+    queue_.erase(queue_.begin());
+}
+
+void Online::sendNext() {
+    if (sending_ || queue_.empty() || !signedIn() || now_ < retryAt_) return;
+    sending_ = true;
+    core::HttpRequest req = request("POST", "/v1/runs");
+    req.headers.emplace_back("Content-Type", "application/octet-stream");
+    req.body = queue_.front().journal;
+    req.timeoutSeconds = 40; // le serveur rejoue la course
+    http_.send(req, [this](const core::HttpResponse& res) {
+        sending_ = false;
+        if (queue_.empty()) return;
+        Pending& first = queue_.front();
+        const core::Json j = core::Json::parse(res.text());
+        const std::string code = j["code"].asString();
+        if (res.ok()) {
+            if (first.latest) {
+                submit_.state = SubmitStatus::Done;
+                submit_.best = j["best"].asBool();
+                submit_.position = j["position"].asInt();
+            }
+            logInfo("Classement : course acceptée, score %d, place %d", j["result"]["score"].asInt(), j["position"].asInt());
+            dropFirst();
+        } else if (res.status == 409 && code == "unknown_song" && !first.partition.empty()) {
+            // Le serveur ne connaît pas ce morceau du joueur : sa partition
+            // d'abord, puis la course, au tour suivant.
+            sending_ = true;
+            const std::string hash = songHash(first.partition);
+            core::HttpRequest put = request("PUT", "/v1/songs/" + hash + "/partition?title=" + urlEncode(first.title));
+            put.headers.emplace_back("Content-Type", "application/octet-stream");
+            put.body = first.partition;
+            put.timeoutSeconds = 40;
+            http_.send(put, [this](const core::HttpResponse& r) {
+                sending_ = false;
+                if (r.ok()) return;
+                if (r.status == 0 || r.status == 429 || r.status >= 500) {
+                    retryAt_ = now_ + kRetryDelay;
+                } else {
+                    logWarn("Classement : partition refusée (%d)", r.status);
+                    dropFirst();
+                }
+            });
+        } else if (res.status == 401) {
+            // Session expirée ou compte supprimé ailleurs : la course attend
+            // une nouvelle connexion.
+            logWarn("Classement : session refusée, déconnexion");
+            signOut();
+        } else if (res.status == 0 || res.status == 429 || res.status >= 500) {
+            retryAt_ = now_ + kRetryDelay;
+        } else {
+            // Refus définitif : journal invalide, course hors classement.
+            if (first.latest) submit_.state = code == "unranked" ? SubmitStatus::Unranked : SubmitStatus::Rejected;
+            logWarn("Classement : course refusée (%d %s)", res.status, code.c_str());
+            dropFirst();
+        }
+    });
+}
+
+void Online::update(double now) {
+    now_ = now;
+    http_.poll();
+    sendNext();
+}
+
+} // namespace game

@@ -286,6 +286,10 @@ set(GAME_SOURCES
   ${MUSIC_ASM}
   src/game/race.cpp
   src/game/weather.cpp
+  src/game/online.cpp
+  src/game/signin.cpp
+  src/game/app_online.cpp
+  src/game/countries.cpp
   src/game/ui.cpp
   src/game/app.cpp)
 
@@ -345,8 +349,18 @@ if(SERVER_URL STREQUAL "")
 endif()
 string(REGEX REPLACE "/+$" "" SERVER_URL "${SERVER_URL}")
 message(STATUS "Serveur du classement : ${SERVER_URL}")
+# Client OAuth « Bureau » de la connexion Google, sous Windows et Linux : -D
+# ou variables d'environnement du même nom. Sans lui, pas de connexion.
+foreach(var SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_ID SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_SECRET)
+  set(${var} "" CACHE STRING "Connexion Google des versions de bureau")
+  if("${${var}}" STREQUAL "" AND DEFINED ENV{${var}})
+    set(${var} "$ENV{${var}}")
+  endif()
+endforeach()
+set_source_files_properties(src/game/signin.cpp PROPERTIES
+  COMPILE_DEFINITIONS "SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_ID=\"${SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_ID}\";SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_SECRET=\"${SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_SECRET}\"")
 set_source_files_properties(src/game/online.cpp PROPERTIES
-  COMPILE_DEFINITIONS "SOUNDWAVE_SERVER_URL=\"${SERVER_URL}\"")
+  COMPILE_DEFINITIONS "SOUNDWAVE_SERVER_URL=\"${SERVER_URL}\";SOUNDWAVE_VERSION=\"${GAME_VERSION}\"")
 
 add_dependencies(${GAME_TARGET} shaders)
 target_include_directories(${GAME_TARGET} PRIVATE src ${SHADER_OUT_DIR})
