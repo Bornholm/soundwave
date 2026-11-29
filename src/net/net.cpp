@@ -288,9 +288,12 @@ void Net::send(uint32_t ip, uint16_t port, const void* data, int size) {
 void Net::discover(uint16_t port) {
     Header h;
     h.type = kDiscover;
-    // Diffusion sur le réseau local, plus la machine elle-même pour jouer à
-    // deux instances sur le même poste.
+    // Diffusion sur le réseau local : générale, et vers chaque sous-réseau,
+    // que bien des points d'accès et des téléphones laissent passer quand ils
+    // jettent la première. Plus la machine elle-même, pour jouer à deux
+    // instances sur le même poste.
     send(htonl(INADDR_BROADCAST), htons(port), &h, sizeof(h));
+    for (uint32_t address : sock::broadcastAddresses()) send(address, htons(port), &h, sizeof(h));
     send(htonl(INADDR_LOOPBACK), htons(port), &h, sizeof(h));
 }
 

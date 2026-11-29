@@ -730,6 +730,9 @@ void App::update(double time, float dt, const Controls& controls, const UiInput&
         }
         if (screen == Screen::Multi && now - lastDiscover > 1.0) {
             lastDiscover = now;
+            // Android : sans ce verrou, le Wi-Fi en économie d'énergie peut
+            // jeter les paquets diffusés, côté client aussi.
+            acquireMulticastLock();
             net.discover();
         }
     }

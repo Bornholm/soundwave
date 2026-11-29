@@ -10,7 +10,10 @@
 #endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <iphlpapi.h>
 #else
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <arpa/inet.h>
 #include <cerrno>
 #include <fcntl.h>
@@ -21,6 +24,8 @@
 #endif
 
 #include <cstddef>
+#include <cstdint>
+#include <vector>
 
 namespace net::sock {
 
@@ -86,9 +91,54 @@ inline long recvFrom(int s, void* data, size_t size, sockaddr_in& from) {
                       reinterpret_cast<sockaddr*>(&from), &len);
 }
 
+// Adresses de diffusion des réseaux IPv4 actifs (ordre réseau), par exemple
+// 192.168.1.255 : beaucoup de points d'accès et de téléphones laissent tomber
+// la diffusion générale 255.255.255.255, pas celle du sous-réseau.
+inline std::vector<uint32_t> broadcastAddresses() {
+    std::vector<uint32_t> out;
+    ULONG size = 16 * 1024;
+    std::vector<unsigned char> buffer(size);
+    auto* adapters = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data());
+    const ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+    if (GetAdaptersAddresses(AF_INET, flags, nullptr, adapters, &size) == ERROR_BUFFER_OVERFLOW) {
+        buffer.resize(size);
+        adapters = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data());
+    }
+    if (GetAdaptersAddresses(AF_INET, flags, nullptr, adapters, &size) != NO_ERROR) return out;
+    for (IP_ADAPTER_ADDRESSES* a = adapters; a; a = a->Next) {
+        if (a->OperStatus != IfOperStatusUp || a->IfType == IF_TYPE_SOFTWARE_LOOPBACK) continue;
+        for (IP_ADAPTER_UNICAST_ADDRESS* u = a->FirstUnicastAddress; u; u = u->Next) {
+            if (u->Address.lpSockaddr->sa_family != AF_INET || u->OnLinkPrefixLength == 0 || u->OnLinkPrefixLength >= 31) continue;
+            const uint32_t ip = ntohl(reinterpret_cast<sockaddr_in*>(u->Address.lpSockaddr)->sin_addr.s_addr);
+            const uint32_t mask = 0xFFFFFFFFu << (32 - u->OnLinkPrefixLength);
+            out.push_back(htonl(ip | ~mask));
+        }
+    }
+    return out;
+}
+
 #else
 
 inline void init() {}
+
+// Adresses de diffusion des réseaux IPv4 actifs (ordre réseau), par exemple
+// 192.168.1.255 : beaucoup de points d'accès et de téléphones laissent tomber
+// la diffusion générale 255.255.255.255, pas celle du sous-réseau.
+inline std::vector<uint32_t> broadcastAddresses() {
+    std::vector<uint32_t> out;
+    ifaddrs* list = nullptr;
+    if (::getifaddrs(&list) != 0) return out;
+    for (ifaddrs* i = list; i; i = i->ifa_next) {
+        if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET || !i->ifa_netmask) continue;
+        if (!(i->ifa_flags & IFF_UP) || (i->ifa_flags & IFF_LOOPBACK) || !(i->ifa_flags & IFF_BROADCAST)) continue;
+        const uint32_t ip = reinterpret_cast<sockaddr_in*>(i->ifa_addr)->sin_addr.s_addr;
+        const uint32_t mask = reinterpret_cast<sockaddr_in*>(i->ifa_netmask)->sin_addr.s_addr;
+        if (mask == 0xFFFFFFFFu) continue;
+        out.push_back(ip | ~mask);
+    }
+    ::freeifaddrs(list);
+    return out;
+}
 
 inline int open(int type) { return ::socket(AF_INET, type, 0); }
 
