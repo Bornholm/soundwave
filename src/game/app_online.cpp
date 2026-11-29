@@ -567,6 +567,19 @@ void App::drawBoard() {
     q.ship = boardShip;
     if (boardZone > 0 && boardZone <= kContinentCount) q.continent = kContinents[boardZone - 1].code;
     else if (boardZone > kContinentCount && mine) q.country = mine->code;
+    // Un autre classement : il s'ouvre sur la page du joueur, s'il y figure.
+    BoardQuery previous = boardQuery;
+    previous.offset = 0;
+    if (!boardRequested || !(q == previous)) {
+        boardPage = 0;
+        boardFindMe = true;
+    }
+    const BoardView& b = online.board();
+    if (boardFindMe && boardRequested && q == previous && !b.loading) {
+        boardFindMe = false;
+        if (!b.failed && b.hasMe) boardPage = (b.me.position - 1) / 10;
+    }
+    q.offset = boardPage * 10;
     if (!boardRequested || !(q == boardQuery)) {
         boardQuery = q;
         boardRequested = true;
@@ -575,8 +588,7 @@ void App::drawBoard() {
 
     // Tableau : place, pseudo, pays, vaisseau, score, temps. Un seul cadre,
     // aligné sur les réglages, des filets entre les lignes ; la place du
-    // joueur hors des dix premiers vient en onzième ligne.
-    const BoardView& b = online.board();
+    // joueur, hors de la page affichée, vient en onzième ligne.
     const float tableLeft = left - half, tableRight = right + half;
     const float panelTop = y + 40.0f + kGap;
     const float headerY = panelTop + 22.0f;
@@ -584,7 +596,7 @@ void App::drawBoard() {
     constexpr int kRows = 11;
     const float panelBottom = rowTop + line * (kRows - 1) + 26.0f;
     ui.panel({800.0f, (panelTop + panelBottom) * 0.5f}, {(tableRight - tableLeft) * 0.5f, (panelBottom - panelTop) * 0.5f});
-    const float colPos = tableLeft + 90.0f, colName = tableLeft + 120.0f, colCountry = tableLeft + 690.0f, colShip = tableLeft + 790.0f;
+    const float colPos = tableLeft + 90.0f, colName = tableLeft + 120.0f, colCountry = tableLeft + 690.0f, colShip = tableLeft + 840.0f;
     const float colScore = tableRight - 200.0f, colTime = tableRight - 30.0f;
     const vec4 headerColor{1.0f, 1.0f, 1.0f, 0.55f}; // comme les en-têtes de la table des morceaux
     ui.text({colName, headerY + 7.0f}, "PILOTE", 19.0f, headerColor, Align::Left, FontId::Bold);
@@ -631,16 +643,27 @@ void App::drawBoard() {
         row(meY, b.me, true);
     }
 
-    const float buttonY = panelBottom + kGap + 38.0f;
-    if (!online.signedIn()) {
-        if (ui.button({590.0f, buttonY}, {190.0f, 38.0f}, "Y FIGURER", true, kCyan)) {
-            accountReturn = Screen::Board;
-            go(Screen::Account);
-        }
-        if (ui.button({1010.0f, buttonY}, {190.0f, 38.0f}, "RETOUR", true, kQuiet) || ui.in.back) go(Screen::Main);
-    } else {
-        if (ui.button({800.0f, buttonY}, {190.0f, 38.0f}, "RETOUR", true, kQuiet) || ui.in.back) go(Screen::Main);
+    // Rangée du bas : Y FIGURER sans compte, les pages s'il y en a plusieurs,
+    // RETOUR. Les éléments se répartissent sur la largeur de la table.
+    const float buttonY = panelBottom + kGap + 40.0f;
+    const int pages = std::max(1, (b.total + 9) / 10);
+    const bool paged = pages > 1 && !b.failed;
+    const bool invite = !online.signedIn();
+    const float edgeLeft = tableLeft + 190.0f, edgeRight = tableRight - 190.0f;
+    if (invite && ui.button({paged ? edgeLeft : 590.0f, buttonY}, {190.0f, 38.0f}, "Y FIGURER", true, kCyan)) {
+        accountReturn = Screen::Board;
+        go(Screen::Account);
+        return;
     }
+    if (paged) {
+        std::snprintf(buf, sizeof(buf), "%d / %d", boardPage + 1, pages);
+        if (int d = ui.selector({800.0f, buttonY}, 290.0f, "PAGE", buf); d != 0) {
+            boardPage = (boardPage + d + pages) % pages;
+            boardFindMe = false;
+        }
+    }
+    const float backX = paged ? edgeRight : invite ? 1010.0f : 800.0f;
+    if (ui.button({backX, buttonY}, {190.0f, 38.0f}, "RETOUR", true, kQuiet) || ui.in.back) go(Screen::Main);
 }
 
 // --- Écran d'arrivée

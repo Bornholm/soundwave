@@ -474,16 +474,26 @@ func scanEntries(rows *sql.Rows) ([]Entry, error) {
 
 // Board renvoie une page d'un classement et, si playerID n'est pas nul, la
 // ligne de ce joueur, d'une seule requête.
-func (s *Store) Board(ctx context.Context, q BoardQuery, playerID int64) ([]Entry, *Entry, error) {
+func (s *Store) Board(ctx context.Context, q BoardQuery, playerID int64) ([]Entry, *Entry, int, error) {
 	query, args := q.ranked()
-	rows, err := s.db.QueryContext(ctx, query+" WHERE (position > ? AND position <= ?) OR player_id = ? ORDER BY position",
+	// Page, place du joueur et nombre de pilotes lus ensemble : ils concordent.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	defer tx.Rollback()
+	var total int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM ("+query+")", args...).Scan(&total); err != nil {
+		return nil, nil, 0, err
+	}
+	rows, err := tx.QueryContext(ctx, query+" WHERE (position > ? AND position <= ?) OR player_id = ? ORDER BY position",
 		append(args, q.Offset, q.Offset+q.Limit, playerID)...)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, 0, err
 	}
 	all, err := scanEntries(rows)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, 0, err
 	}
 	page := []Entry{}
 	var me *Entry
@@ -496,7 +506,7 @@ func (s *Store) Board(ctx context.Context, q BoardQuery, playerID int64) ([]Entr
 			page = append(page, all[i])
 		}
 	}
-	return page, me, nil
+	return page, me, total, nil
 }
 
 // BoardEntry renvoie la place d'un joueur dans un classement.

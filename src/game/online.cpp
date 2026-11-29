@@ -318,7 +318,7 @@ void Online::requestBoard(const BoardQuery& query) {
     board_.loading = true;
     const int serial = ++boardSerial_;
     std::string path = "/v1/boards/" + query.song + "?difficulty=" + std::to_string(query.difficulty) +
-                       "&ship=" + std::to_string(query.ship);
+                       "&ship=" + std::to_string(query.ship) + "&offset=" + std::to_string(query.offset) + "&limit=10";
     if (!query.country.empty()) path += "&country=" + urlEncode(query.country);
     else if (!query.continent.empty()) path += "&continent=" + urlEncode(query.continent);
     http_.send(request("GET", path), [this, serial](const core::HttpResponse& res) {
@@ -330,6 +330,7 @@ void Online::requestBoard(const BoardQuery& query) {
             board_.failed = true;
             return;
         }
+        board_.total = j["total"].asInt();
         for (size_t i = 0; i < j["entries"].size(); i++) board_.entries.push_back(readEntry(j["entries"][i]));
         if (j.has("me")) {
             board_.hasMe = true;

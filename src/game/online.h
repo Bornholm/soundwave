@@ -38,6 +38,7 @@ struct BoardQuery {
     int ship = -1;
     std::string country;
     std::string continent;
+    int offset = 0; // première place demandée, moins un
 
     bool operator==(const BoardQuery&) const = default;
 };
@@ -49,6 +50,7 @@ struct BoardView {
     std::vector<OnlineEntry> entries;
     bool hasMe = false;
     OnlineEntry me;
+    int total = 0; // pilotes classés
 };
 
 // Un morceau d'un classement. `builtin` : numéro d'un morceau livré, -1 pour

@@ -746,12 +746,12 @@ func (s *Server) getBoard(w http.ResponseWriter, r *http.Request) {
 	if ok {
 		playerID = p.ID
 	}
-	entries, me, err := s.Store.Board(r.Context(), q, playerID)
+	entries, me, total, err := s.Store.Board(r.Context(), q, playerID)
 	if err != nil {
 		internal(w, r, err)
 		return
 	}
-	response := map[string]any{"entries": entries}
+	response := map[string]any{"entries": entries, "total": total}
 	if me != nil {
 		response["me"] = me
 	}

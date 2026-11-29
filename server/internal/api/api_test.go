@@ -169,15 +169,20 @@ func TestLeaderboard(t *testing.T) {
 	type board struct {
 		Entries []store.Entry `json:"entries"`
 		Me      *store.Entry  `json:"me"`
+		Total   int           `json:"total"`
 	}
 	for query, want := range map[string]int{
 		"": 1, "continent=EU": 1, "continent=AS": 0, "country=FR": 1, "country=BE": 0,
 		"ship=2": 1, "ship=0": 0, "difficulty=1": 0, "rules=2": 0,
 	} {
 		var got board
-		if code := b.do("GET", "/v1/boards/"+neon+"?"+query, nil, &got); code != 200 || len(got.Entries) != want {
-			t.Errorf("classement %q : %d, %d entrées au lieu de %d", query, code, len(got.Entries), want)
+		if code := b.do("GET", "/v1/boards/"+neon+"?"+query, nil, &got); code != 200 || len(got.Entries) != want || got.Total != want {
+			t.Errorf("classement %q : %d, %d entrées et total %d au lieu de %d", query, code, len(got.Entries), got.Total, want)
 		}
+	}
+	var beyond board
+	if a.do("GET", "/v1/boards/"+neon+"?offset=10&limit=10", nil, &beyond); len(beyond.Entries) != 0 || beyond.Total != 1 || beyond.Me == nil {
+		t.Errorf("page au-delà du classement : %+v", beyond)
 	}
 	var got board
 	a.do("GET", "/v1/boards/"+neon, nil, &got)

@@ -112,6 +112,10 @@ struct App {
     bool confirmDelete = false;
     Screen accountReturn = Screen::Options;
     int boardDifficulty = 2, boardShip = -1, boardZone = 0;
+    // Page du classement, de dix places, et saut à celle du joueur à la
+    // prochaine réponse.
+    int boardPage = 0;
+    bool boardFindMe = true;
     // Morceau du classement ; empreinte vide : celui choisi dans le jeu.
     SongEntry boardPick;
     // Écran de choix du morceau : onglet (livrés, les miens, tous), page,
