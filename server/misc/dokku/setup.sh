@@ -3,8 +3,13 @@
 # l'hôte Dokku (le répertoire de stockage doit appartenir à l'uid 10001).
 #
 #   APP=soundwave DOMAIN=soundwave.dev.lookingfora.name \
-#   GOOGLE_CLIENT_IDS=xxx.apps.googleusercontent.com,yyy.apps.googleusercontent.com \
+#   GOOGLE_CLIENT_IDS=web.apps.googleusercontent.com \
+#   GOOGLE_DESKTOP_CLIENT_ID=desktop.apps.googleusercontent.com \
+#   GOOGLE_DESKTOP_CLIENT_SECRET=... \
 #   sh setup.sh
+#
+# Le secret du client de bureau ne va que dans la configuration du serveur :
+# le jeu n'embarque que l'identifiant.
 set -eu
 
 APP=${APP:-soundwave}
@@ -43,6 +48,11 @@ fi
 dokku config:set --no-restart "$APP" \
 	SW_GOOGLE_CLIENT_IDS="${GOOGLE_CLIENT_IDS:?définissez GOOGLE_CLIENT_IDS}" \
 	SW_TRUSTED_PROXIES="${TRUSTED_PROXIES:-172.16.0.0/12}"
+if [ -n "${GOOGLE_DESKTOP_CLIENT_ID:-}" ]; then
+	dokku config:set --no-restart "$APP" \
+		SW_GOOGLE_DESKTOP_CLIENT_ID="$GOOGLE_DESKTOP_CLIENT_ID" \
+		SW_GOOGLE_DESKTOP_CLIENT_SECRET="${GOOGLE_DESKTOP_CLIENT_SECRET:?définissez GOOGLE_DESKTOP_CLIENT_SECRET}"
+fi
 
 echo "Application $APP prête. Déployez depuis le dossier server du dépôt :"
 echo "  make dokku-deploy DOKKU_HOST=dokku@<hôte> DOKKU_APP=$APP"

@@ -20,6 +20,11 @@ type Config struct {
 	// client « Web » (celui que demande le jeu sur Android) et le client
 	// « Bureau » (Windows et Linux), séparés par des virgules.
 	GoogleClientIDs []string `env:"GOOGLE_CLIENT_IDS" envSeparator:","`
+	// Client OAuth « Bureau » des versions Windows et Linux : le serveur
+	// échange leurs codes d'autorisation avec ce secret, qui ne quitte pas le
+	// serveur. Vides : pas de connexion depuis ces versions.
+	GoogleDesktopClientID     string `env:"GOOGLE_DESKTOP_CLIENT_ID"`
+	GoogleDesktopClientSecret string `env:"GOOGLE_DESKTOP_CLIENT_SECRET"`
 	// Proxys dont l'en-tête X-Forwarded-For est cru, en notation CIDR. Vide,
 	// l'adresse du client est celle de la connexion. Derrière Dokku : le réseau
 	// des conteneurs, 172.16.0.0/12.

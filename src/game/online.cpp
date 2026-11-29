@@ -170,12 +170,20 @@ void Online::readPlayer(const std::string& json) {
 // --- Session et profil
 
 void Online::signIn(const std::string& idToken) {
+    openSession("/v1/auth/google", "{\"idToken\":" + core::Json::quote(idToken) + "}");
+}
+
+void Online::signInWithCode(const std::string& code, const std::string& verifier, const std::string& redirectUri) {
+    openSession("/v1/auth/google/code", "{\"code\":" + core::Json::quote(code) + ",\"verifier\":" + core::Json::quote(verifier) +
+                                            ",\"redirectUri\":" + core::Json::quote(redirectUri) + "}");
+}
+
+void Online::openSession(const char* path, const std::string& body) {
     if (busy_ != Busy::None) return;
     busy_ = Busy::SignIn;
     error_.clear();
-    core::HttpRequest req = request("POST", "/v1/auth/google");
+    core::HttpRequest req = request("POST", path);
     req.headers.emplace_back("Content-Type", "application/json");
-    const std::string body = "{\"idToken\":" + core::Json::quote(idToken) + "}";
     req.body.assign(body.begin(), body.end());
     http_.send(req, [this](const core::HttpResponse& res) {
         busy_ = Busy::None;

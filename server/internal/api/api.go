@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -42,9 +43,11 @@ type Replayer interface {
 }
 
 type Server struct {
-	Store      *store.Store
-	Auth       auth.Verifier
-	Replayer   Replayer
+	Store    *store.Store
+	Auth     auth.Verifier
+	Replayer Replayer
+	// Échange des codes des versions de bureau ; nil si non configuré.
+	Exchanger  auth.CodeExchanger
 	AdminToken string
 	Now        func() time.Time
 	// Proxys dont l'en-tête X-Forwarded-For est cru.
@@ -64,6 +67,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("POST /v1/auth/google", s.authGoogle)
+	mux.HandleFunc("POST /v1/auth/google/code", s.authGoogleCode)
 	mux.HandleFunc("GET /v1/me", s.withPlayer(s.getMe))
 	mux.HandleFunc("PATCH /v1/me", s.withPlayer(s.patchMe))
 	mux.HandleFunc("DELETE /v1/me", s.withPlayer(s.deleteMe))
@@ -118,7 +122,50 @@ func (s *Server) authGoogle(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "bad_request", "jeton attendu")
 		return
 	}
-	identity, err := s.Auth.Verify(r.Context(), body.IDToken)
+	s.openSession(w, r, body.IDToken)
+}
+
+// authGoogleCode reçoit le code d'autorisation obtenu par une version de
+// bureau, l'échange auprès de Google avec le secret du client, qui ne quitte
+// jamais le serveur, puis ouvre la session comme avec un jeton.
+func (s *Server) authGoogleCode(w http.ResponseWriter, r *http.Request) {
+	if !s.limits.allow("auth:"+s.clientIP(r), 20, time.Minute, s.now()) {
+		fail(w, http.StatusTooManyRequests, "rate_limited", "trop de tentatives")
+		return
+	}
+	if s.Exchanger == nil {
+		fail(w, http.StatusNotImplemented, "unavailable", "connexion de bureau non configurée")
+		return
+	}
+	var body struct {
+		Code        string `json:"code"`
+		Verifier    string `json:"verifier"`
+		RedirectURI string `json:"redirectUri"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil || body.Code == "" || len(body.Verifier) < 43 || len(body.Verifier) > 128 {
+		fail(w, http.StatusBadRequest, "bad_request", "code et vérificateur attendus")
+		return
+	}
+	// Le jeu reçoit le code sur un port local : rien d'autre n'est accepté.
+	redirect, err := url.Parse(body.RedirectURI)
+	if err != nil || redirect.Scheme != "http" || redirect.Hostname() != "127.0.0.1" || redirect.Port() == "" || (redirect.Path != "" && redirect.Path != "/") {
+		fail(w, http.StatusBadRequest, "bad_redirect", "adresse de retour invalide")
+		return
+	}
+	idToken, err := s.Exchanger.Exchange(r.Context(), body.Code, body.Verifier, body.RedirectURI)
+	if errors.Is(err, auth.ErrInvalidCode) {
+		fail(w, http.StatusUnauthorized, "invalid_code", "code d'autorisation refusé")
+		return
+	} else if err != nil {
+		internal(w, r, err)
+		return
+	}
+	s.openSession(w, r, idToken)
+}
+
+// openSession vérifie un jeton d'identité Google et ouvre une session de jeu.
+func (s *Server) openSession(w http.ResponseWriter, r *http.Request, idToken string) {
+	identity, err := s.Auth.Verify(r.Context(), idToken)
 	if err != nil {
 		if errors.Is(err, auth.ErrInvalidToken) {
 			fail(w, http.StatusUnauthorized, "invalid_token", "jeton Google refusé")

@@ -20,7 +20,8 @@ make test
 | `SW_DATABASE` | fichier SQLite |
 | `SW_VERIFIER` | vérificateur du jeu |
 | `SW_PARTITIONS` | partitions des morceaux livrés (`assets/partitions`) |
-| `SW_GOOGLE_CLIENT_IDS` | identifiants OAuth acceptés, séparés par des virgules : client Web (Android) et client Bureau (Windows, Linux) |
+| `SW_GOOGLE_CLIENT_IDS` | identifiants OAuth acceptés comme audience des jetons d'identité, séparés par des virgules : le client Web, que demande la version Android |
+| `SW_GOOGLE_DESKTOP_CLIENT_ID`, `SW_GOOGLE_DESKTOP_CLIENT_SECRET` | client OAuth « Bureau » des versions Windows et Linux. Le serveur échange leurs codes d'autorisation avec ce secret, qui ne quitte jamais le serveur ; le jeu n'embarque que l'identifiant |
 | `SW_TRUSTED_PROXIES` | proxys dont `X-Forwarded-For` est cru, en CIDR. À renseigner derrière un proxy, sans quoi toutes les requêtes partagent ses limites de débit ; `setup.sh` met celui de Dokku |
 | `SW_VERIFY_CONCURRENCY` | courses rejouées en même temps, au plus (4) |
 | `SW_ADMIN_TOKEN` | jeton des requêtes d'administration |
@@ -33,6 +34,7 @@ Les requêtes du joueur portent `Authorization: Bearer <jeton de session>`. Les 
 | Requête | Rôle |
 |---|---|
 | `POST /v1/auth/google` | `{"idToken": "..."}` : jeton d'identité Google contre une session de 180 jours, `{token, expires, player}` |
+| `POST /v1/auth/google/code` | `{"code", "verifier", "redirectUri"}` : versions de bureau, code d'autorisation obtenu avec PKCE sur un port local (`http://127.0.0.1:<port>`), échangé par le serveur ; même réponse |
 | `GET /v1/me` | le joueur : `{id, name, country, continent, deletionCode}` ; le code de suppression n'est montré qu'à lui |
 | `PATCH /v1/me` | `{"name": "...", "country": "FR"}`, l'un ou l'autre ; pays vide pour l'effacer |
 | `DELETE /v1/me` | efface le compte, ses sessions et ses courses |
@@ -56,7 +58,8 @@ Le serveur se construit depuis la racine du dépôt, car le vérificateur se com
 
 ```sh
 APP=soundwave DOMAIN=soundwave.dev.lookingfora.name \
-GOOGLE_CLIENT_IDS=web.apps.googleusercontent.com,desktop.apps.googleusercontent.com \
+GOOGLE_CLIENT_IDS=web.apps.googleusercontent.com \
+GOOGLE_DESKTOP_CLIENT_ID=desktop.apps.googleusercontent.com GOOGLE_DESKTOP_CLIENT_SECRET=... \
 sh misc/dokku/setup.sh
 ```
 

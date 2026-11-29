@@ -349,16 +349,16 @@ if(SERVER_URL STREQUAL "")
 endif()
 string(REGEX REPLACE "/+$" "" SERVER_URL "${SERVER_URL}")
 message(STATUS "Serveur du classement : ${SERVER_URL}")
-# Client OAuth « Bureau » de la connexion Google, sous Windows et Linux : -D
-# ou variables d'environnement du même nom. Sans lui, pas de connexion.
-foreach(var SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_ID SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_SECRET)
-  set(${var} "" CACHE STRING "Connexion Google des versions de bureau")
-  if("${${var}}" STREQUAL "" AND DEFINED ENV{${var}})
-    set(${var} "$ENV{${var}}")
-  endif()
-endforeach()
+# Identifiant du client OAuth « Bureau » de la connexion Google, sous Windows
+# et Linux : -D ou variable d'environnement du même nom. Sans lui, pas de
+# connexion. Son secret n'entre jamais dans le jeu : il reste sur le serveur,
+# qui échange les codes d'autorisation.
+set(SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_ID "" CACHE STRING "Connexion Google des versions de bureau")
+if(SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_ID STREQUAL "" AND DEFINED ENV{SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_ID})
+  set(SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_ID "$ENV{SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_ID}")
+endif()
 set_source_files_properties(src/game/signin.cpp PROPERTIES
-  COMPILE_DEFINITIONS "SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_ID=\"${SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_ID}\";SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_SECRET=\"${SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_SECRET}\"")
+  COMPILE_DEFINITIONS "SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_ID=\"${SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_ID}\"")
 set_source_files_properties(src/game/online.cpp PROPERTIES
   COMPILE_DEFINITIONS "SOUNDWAVE_SERVER_URL=\"${SERVER_URL}\";SOUNDWAVE_VERSION=\"${GAME_VERSION}\"")
 

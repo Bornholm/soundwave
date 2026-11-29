@@ -271,6 +271,51 @@ func TestLeaderboard(t *testing.T) {
 	}
 }
 
+type fakeExchanger map[string]string // code -> jeton d'identité
+
+func (f fakeExchanger) Exchange(_ context.Context, code, verifier, redirect string) (string, error) {
+	if id, ok := f[code]; ok {
+		return id, nil
+	}
+	return "", auth.ErrInvalidCode
+}
+
+// Connexion des versions de bureau : le jeu envoie son code d'autorisation, le
+// serveur l'échange et ouvre la session.
+func TestAuthCode(t *testing.T) {
+	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "code.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	srv := httptest.NewServer((&Server{Store: db, Auth: fakeAuth{"google-a": "sub-a"}, Exchanger: fakeExchanger{"bon": "google-a"}}).Handler())
+	defer srv.Close()
+	c := &client{t: t, base: srv.URL}
+	verifier := strings.Repeat("v", 64)
+	var login struct {
+		Token string `json:"token"`
+	}
+	if code := c.json("POST", "/v1/auth/google/code", map[string]string{"code": "bon", "verifier": verifier, "redirectUri": "http://127.0.0.1:41234"}, &login); code != 200 || login.Token == "" {
+		t.Fatalf("connexion par code : %d", code)
+	}
+	for name, body := range map[string]map[string]string{
+		"code refusé":        {"code": "mauvais", "verifier": verifier, "redirectUri": "http://127.0.0.1:41234"},
+		"retour distant":     {"code": "bon", "verifier": verifier, "redirectUri": "http://evil.example:41234"},
+		"retour sans port":   {"code": "bon", "verifier": verifier, "redirectUri": "http://127.0.0.1"},
+		"vérificateur court": {"code": "bon", "verifier": "court", "redirectUri": "http://127.0.0.1:41234"},
+	} {
+		if code := c.json("POST", "/v1/auth/google/code", body, nil); code != 400 && code != 401 {
+			t.Errorf("%s : %d", name, code)
+		}
+	}
+	// Sans client de bureau configuré, la route le dit.
+	bare := httptest.NewServer((&Server{Store: db, Auth: fakeAuth{}}).Handler())
+	defer bare.Close()
+	if code := (&client{t: t, base: bare.URL}).json("POST", "/v1/auth/google/code", map[string]string{"code": "bon", "verifier": verifier, "redirectUri": "http://127.0.0.1:41234"}, nil); code != 501 {
+		t.Errorf("échange non configuré : %d", code)
+	}
+}
+
 // X-Forwarded-For n'est cru que d'un proxy déclaré.
 func TestClientIP(t *testing.T) {
 	s := &Server{TrustedProxies: []netip.Prefix{netip.MustParsePrefix("172.16.0.0/12")}}

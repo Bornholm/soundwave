@@ -104,10 +104,11 @@ void App::startSignIn(bool publishAfter) {
 }
 
 void App::updateOnline() {
-    std::string idToken, error;
-    if (google.take(idToken, error)) {
-        if (!idToken.empty()) online.signIn(idToken);
-        else signInError = error;
+    SignInResult result;
+    if (google.take(result)) {
+        if (!result.idToken.empty()) online.signIn(result.idToken);
+        else if (!result.code.empty()) online.signInWithCode(result.code, result.verifier, result.redirectUri);
+        else signInError = result.error;
     }
     // Connexion aboutie : la course en attente part, et un pseudo provisoire
     // laisse place à celui que le joueur choisit, prérempli avec son pseudo

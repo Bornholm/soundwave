@@ -78,6 +78,9 @@ class Online {
     Busy busy() const { return busy_; }
     const std::string& lastError() const { return error_; }
     void signIn(const std::string& idToken);
+    // Versions de bureau : code d'autorisation obtenu avec PKCE, que le
+    // serveur échange avec le secret du client.
+    void signInWithCode(const std::string& code, const std::string& verifier, const std::string& redirectUri);
     void signOut();
     void saveProfile(const std::string& name, const std::string& country);
     void deleteAccount();
@@ -122,6 +125,7 @@ class Online {
     core::HttpRequest request(const char* method, const std::string& path) const;
     void saveSession() const;
     void readPlayer(const std::string& json);
+    void openSession(const char* path, const std::string& body);
     void sendNext();
     void dropFirst();
 };

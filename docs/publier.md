@@ -6,6 +6,17 @@
 
 Pousser un tag `v*`, par exemple `v0.2.0`, crée en plus une release GitHub avec l'archive Linux, l'archive Windows, l'APK en variante release et leurs sommes SHA-256. Le numéro de version de l'APK vient du tag. Le menu principal affiche cette version en bas à droite. Hors d'un tag, il affiche la sortie de `git describe`, par exemple `v0.5.0-3-gabc1234`.
 
+## Classement en ligne
+
+Le jeu vise le serveur du classement décrit dans `server/README.md`. Deux réglages de compilation, lus dans l'environnement ou passés à CMake avec `-D` :
+
+| Variable | Rôle |
+|---|---|
+| `SOUNDWAVE_SERVER_URL` | adresse du serveur ; à défaut, le serveur de test `https://soundwave.dev.lookingfora.name` |
+| `SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_ID` | identifiant du client OAuth « Bureau », pour la connexion Google sous Windows et Linux ; vide, la connexion y est indisponible |
+
+Ni l'un ni l'autre n'est secret : la CI les lit dans les variables du dépôt (Settings, Secrets and variables, Actions, onglet Variables). Le secret du client de bureau, lui, ne va que dans la configuration du serveur, qui échange les codes d'autorisation : il n'entre jamais dans le jeu.
+
 ## Clé de signature
 
 Sans réglage, chaque exécution signe l'APK avec une clé de debug différente, et Android refuse alors d'installer un APK par-dessus le précédent. Pour une clé fixe, créer un keystore une fois :

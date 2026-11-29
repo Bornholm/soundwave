@@ -1,7 +1,5 @@
 #include "game/signin.h"
 
-#include "core/http.h"
-#include "core/json.h"
 #include "core/log.h"
 #include "game/i18n.h"
 #include "net/sock.h"
@@ -18,18 +16,14 @@
 #ifndef SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_ID
 #define SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_ID ""
 #endif
-#ifndef SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_SECRET
-#define SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_SECRET ""
-#endif
 
 namespace game {
 
 namespace {
 
-// Le « secret » d'un client de bureau n'en est pas un : Google le demande,
-// mais le dit public. C'est PKCE qui protège l'échange.
+// Identifiant du client OAuth « Bureau », public par nature. Son secret reste
+// sur le serveur du classement, qui fait l'échange du code.
 constexpr const char* kClientId = SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_ID;
-constexpr const char* kClientSecret = SOUNDWAVE_GOOGLE_DESKTOP_CLIENT_SECRET;
 
 std::string randomText(size_t n) {
     static const char kChars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
@@ -125,12 +119,11 @@ void GoogleSignIn::cancel() {
     shared_->cancelled = true;
 }
 
-bool GoogleSignIn::take(std::string& idToken, std::string& error) {
+bool GoogleSignIn::take(SignInResult& result) {
     std::lock_guard<std::mutex> lock(shared_->mutex);
     if (!shared_->done) return false;
     shared_->done = false;
-    idToken = shared_->idToken;
-    error = shared_->error;
+    result = shared_->result;
     return true;
 }
 
@@ -148,8 +141,8 @@ void GoogleSignIn::start() {
         if (listener >= 0) net::sock::close(listener);
         std::lock_guard<std::mutex> lock(shared_->mutex);
         shared_->done = true;
-        shared_->idToken.clear();
-        shared_->error = "Port local indisponible";
+        shared_->result = SignInResult{};
+        shared_->result.error = "Port local indisponible";
         return;
     }
     net::sock::setNonBlocking(listener);
@@ -173,7 +166,7 @@ void GoogleSignIn::start() {
     const std::string doneMessage = tr("Connexion réussie. Vous pouvez revenir au jeu.");
     const std::string failMessage = tr("Connexion annulée. Vous pouvez revenir au jeu.");
     std::thread([shared = shared_, listener, redirect, verifier, state, doneMessage, failMessage] {
-        std::string idToken, error;
+        std::string error;
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(5);
         std::string code;
         while (code.empty() && error.empty()) {
@@ -221,28 +214,18 @@ void GoogleSignIn::start() {
             net::sock::close(client);
         }
         net::sock::close(listener);
-        if (!code.empty()) {
-            // Échange du code contre le jeton d'identité.
-            core::HttpRequest req;
-            req.method = "POST";
-            req.url = "https://oauth2.googleapis.com/token";
-            req.headers.emplace_back("Content-Type", "application/x-www-form-urlencoded");
-            const std::string body = "grant_type=authorization_code&code=" + urlEncode(code) + "&client_id=" + urlEncode(kClientId) +
-                                     "&client_secret=" + urlEncode(kClientSecret) + "&redirect_uri=" + urlEncode(redirect) +
-                                     "&code_verifier=" + urlEncode(verifier);
-            req.body.assign(body.begin(), body.end());
-            const core::HttpResponse res = core::httpFetch(req);
-            idToken = core::Json::parse(res.text())["id_token"].asString();
-            if (idToken.empty()) {
-                error = res.status == 0 ? "Google injoignable" : "Échange refusé par Google";
-                logWarn("Connexion Google : échange refusé (%d)", res.status);
-            }
-        }
+        // Le code part au serveur du classement, qui l'échange.
         std::lock_guard<std::mutex> lock(shared->mutex);
         shared->running = false;
         shared->done = true;
-        shared->idToken = idToken;
-        shared->error = idToken.empty() ? error : "";
+        shared->result = SignInResult{};
+        if (!code.empty()) {
+            shared->result.code = code;
+            shared->result.verifier = verifier;
+            shared->result.redirectUri = redirect;
+        } else {
+            shared->result.error = error;
+        }
     }).detach();
 }
 

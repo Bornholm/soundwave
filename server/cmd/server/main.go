@@ -41,8 +41,8 @@ func run() error {
 	}
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.Level(conf.LogLevel)})))
 	slog.Info("démarrage du serveur du classement", slog.String("version", version))
-	if len(conf.GoogleClientIDs) == 0 {
-		return errors.New("SW_GOOGLE_CLIENT_IDS est vide : aucune connexion ne serait acceptée")
+	if len(conf.GoogleClientIDs) == 0 && conf.GoogleDesktopClientID == "" {
+		return errors.New("SW_GOOGLE_CLIENT_IDS et SW_GOOGLE_DESKTOP_CLIENT_ID sont vides : aucune connexion ne serait acceptée")
 	}
 
 	db, err := store.Open(ctx, conf.Database)
@@ -74,9 +74,18 @@ func run() error {
 		return err
 	}
 
+	audiences := conf.GoogleClientIDs
+	var exchanger auth.CodeExchanger
+	if conf.GoogleDesktopClientID != "" && conf.GoogleDesktopClientSecret != "" {
+		exchanger = auth.DesktopExchange{ClientID: conf.GoogleDesktopClientID, ClientSecret: conf.GoogleDesktopClientSecret}
+		audiences = append(audiences, conf.GoogleDesktopClientID)
+	} else {
+		slog.Warn("client Google de bureau non configuré : pas de connexion depuis Windows et Linux")
+	}
 	server := &api.Server{
 		Store:      db,
-		Auth:       &auth.Google{Audiences: conf.GoogleClientIDs},
+		Auth:       &auth.Google{Audiences: audiences},
+		Exchanger:  exchanger,
 		Replayer:   verifier,
 		AdminToken: conf.AdminToken,
 
