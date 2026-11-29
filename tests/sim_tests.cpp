@@ -1024,8 +1024,41 @@ void testReplay() {
     CHECK(!back.decode(forged.data(), forged.size()));
 }
 
+// Configuration standard d'une course classée : seule celle que le jeu produit
+// pour une course solo à trois adversaires variés est acceptée.
+void testRanked() {
+    sim::RaceConfig c;
+    c.gridStart = true;
+    c.racerCount = 1 + sim::kRankedOpponents;
+    c.racers[0].ship = 3;
+    c.racers[0].profile = sim::kHuman;
+    for (int i = 0; i < sim::kRankedOpponents; i++) {
+        const sim::RacerSetup ai = sim::opponentSetup(3, i, 0);
+        c.racers[1 + i].ship = ai.ship;
+        c.racers[1 + i].profile = ai.profile;
+    }
+    CHECK(sim::isRanked(c, 0));
+    CHECK(!sim::isRanked(c, 1));
+    sim::RaceConfig weak = c;
+    for (int i = 1; i < weak.racerCount; i++) weak.racers[i].profile = 0; // tous la même personnalité
+    CHECK(!sim::isRanked(weak, 0));
+    sim::RaceConfig few = c;
+    few.racerCount = 2;
+    CHECK(!sim::isRanked(few, 0));
+    sim::RaceConfig rolling = c;
+    rolling.gridStart = false;
+    CHECK(!sim::isRanked(rolling, 0));
+    sim::RaceConfig own = c;
+    own.ownClock = true;
+    CHECK(!sim::isRanked(own, 0));
+    sim::RaceConfig slowShips = c;
+    slowShips.racers[1].ship = (slowShips.racers[1].ship + 1) % sim::kShipCount;
+    CHECK(!sim::isRanked(slowShips, 0));
+}
+
 int main() {
     testDeterministicTrig();
+    testRanked();
     testReplay();
     testScore();
     testAdaptiveScale();

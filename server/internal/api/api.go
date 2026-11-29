@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,6 +47,8 @@ type Server struct {
 	Replayer   Replayer
 	AdminToken string
 	Now        func() time.Time
+	// Proxys dont l'en-tête X-Forwarded-For est cru.
+	TrustedProxies []netip.Prefix
 
 	limits limiter
 }
@@ -71,6 +74,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/boards/{hash}", s.getBoard)
 	mux.HandleFunc("DELETE /v1/admin/runs/{id}", s.withAdmin(s.adminDeleteRun))
 	mux.HandleFunc("POST /v1/admin/players/{id}/ban", s.withAdmin(s.adminBan))
+	mux.HandleFunc("DELETE /v1/admin/players/{id}", s.withAdmin(s.adminDeletePlayer))
+	mux.HandleFunc("GET /v1/admin/deletion-requests", s.withAdmin(s.adminDeletionRequests))
+	mux.HandleFunc("DELETE /v1/admin/deletion-requests/{id}", s.withAdmin(s.adminCloseDeletionRequest))
 	mux.HandleFunc("GET /compte/suppression", s.deletionPage)
 	mux.HandleFunc("POST /compte/suppression", s.deletionRequest)
 	return mux
@@ -101,7 +107,7 @@ func internal(w http.ResponseWriter, r *http.Request, err error) {
 // --- Authentification
 
 func (s *Server) authGoogle(w http.ResponseWriter, r *http.Request) {
-	if !s.limits.allow("auth:"+clientIP(r), 20, time.Minute, s.now()) {
+	if !s.limits.allow("auth:"+s.clientIP(r), 20, time.Minute, s.now()) {
 		fail(w, http.StatusTooManyRequests, "rate_limited", "trop de tentatives")
 		return
 	}
@@ -149,18 +155,29 @@ func hashToken(token string) []byte {
 	return sum[:]
 }
 
-func (s *Server) sessionPlayer(r *http.Request) (store.Player, bool) {
+// sessionPlayer renvoie le joueur de la session. ok est faux sans session
+// valable ; err signale une panne, qui ne doit pas passer pour une déconnexion.
+func (s *Server) sessionPlayer(r *http.Request) (store.Player, bool, error) {
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok || token == "" {
-		return store.Player{}, false
+		return store.Player{}, false, nil
 	}
 	p, err := s.Store.PlayerForSession(r.Context(), hashToken(token), s.now())
-	return p, err == nil && !p.Banned
+	if errors.Is(err, store.ErrNotFound) {
+		return store.Player{}, false, nil
+	} else if err != nil {
+		return store.Player{}, false, err
+	}
+	return p, !p.Banned, nil
 }
 
 func (s *Server) withPlayer(next func(http.ResponseWriter, *http.Request, store.Player)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		p, ok := s.sessionPlayer(r)
+		p, ok, err := s.sessionPlayer(r)
+		if err != nil {
+			internal(w, r, err)
+			return
+		}
 		if !ok {
 			fail(w, http.StatusUnauthorized, "unauthorized", "connexion requise")
 			return
@@ -384,6 +401,13 @@ func (s *Server) postRun(w http.ResponseWriter, r *http.Request, p store.Player)
 		internal(w, r, err)
 		return
 	}
+	// Seule la configuration standard compte : trois adversaires aux
+	// personnalités variées, départ arrêté. La course est valable, mais hors
+	// classement.
+	if !result.Ranked {
+		fail(w, http.StatusUnprocessableEntity, "unranked", "course hors classement : configuration non standard")
+		return
+	}
 	detail, _ := json.Marshal(result)
 	run := store.Run{
 		PlayerID: p.ID, SongHash: song.Hash, Rules: result.Rules, Difficulty: result.Difficulty, Ship: result.Ship,
@@ -434,16 +458,23 @@ func (s *Server) getBoard(w http.ResponseWriter, r *http.Request) {
 		}
 		q.Continent = c
 	}
-	entries, err := s.Store.Board(r.Context(), q)
+	p, ok, err := s.sessionPlayer(r)
+	if err != nil {
+		internal(w, r, err)
+		return
+	}
+	var playerID int64
+	if ok {
+		playerID = p.ID
+	}
+	entries, me, err := s.Store.Board(r.Context(), q, playerID)
 	if err != nil {
 		internal(w, r, err)
 		return
 	}
 	response := map[string]any{"entries": entries}
-	if p, ok := s.sessionPlayer(r); ok {
-		if e, err := s.Store.BoardEntry(r.Context(), q, p.ID); err == nil {
-			response["me"] = e
-		}
+	if me != nil {
+		response["me"] = me
 	}
 	writeJSON(w, http.StatusOK, response)
 }
@@ -479,9 +510,54 @@ func (s *Server) adminBan(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "bad_id", "identifiant invalide")
 		return
 	}
-	banned := r.URL.Query().Get("lift") == ""
+	banned := !r.URL.Query().Has("lift")
 	if err := s.Store.SetBanned(r.Context(), id, banned); errors.Is(err, store.ErrNotFound) {
 		fail(w, http.StatusNotFound, "not_found", "joueur introuvable")
+		return
+	} else if err != nil {
+		internal(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) adminDeletePlayer(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		fail(w, http.StatusBadRequest, "bad_id", "identifiant invalide")
+		return
+	}
+	if _, err := s.Store.Player(r.Context(), id); errors.Is(err, store.ErrNotFound) {
+		fail(w, http.StatusNotFound, "not_found", "joueur introuvable")
+		return
+	} else if err != nil {
+		internal(w, r, err)
+		return
+	}
+	if err := s.Store.DeletePlayer(r.Context(), id); err != nil {
+		internal(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) adminDeletionRequests(w http.ResponseWriter, r *http.Request) {
+	requests, err := s.Store.DeletionRequests(r.Context())
+	if err != nil {
+		internal(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, requests)
+}
+
+func (s *Server) adminCloseDeletionRequest(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		fail(w, http.StatusBadRequest, "bad_id", "identifiant invalide")
+		return
+	}
+	if err := s.Store.DeleteDeletionRequest(r.Context(), id); errors.Is(err, store.ErrNotFound) {
+		fail(w, http.StatusNotFound, "not_found", "demande introuvable")
 		return
 	} else if err != nil {
 		internal(w, r, err)
@@ -524,16 +600,27 @@ func (l *limiter) allow(key string, limit int, period time.Duration, now time.Ti
 	return w.count <= limit
 }
 
-func clientIP(r *http.Request) string {
-	// Derrière le proxy de Dokku, l'adresse du client est la dernière
-	// ajoutée à X-Forwarded-For.
-	if f := r.Header.Get("X-Forwarded-For"); f != "" {
-		parts := strings.Split(f, ",")
-		return strings.TrimSpace(parts[len(parts)-1])
+// clientIP renvoie l'adresse du client. X-Forwarded-For n'est cru que si la
+// connexion vient d'un proxy de confiance : sinon n'importe qui choisirait sa
+// clé de limite de débit à chaque requête.
+func (s *Server) clientIP(r *http.Request) string {
+	remote, err := netip.ParseAddrPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
 	}
-	host := r.RemoteAddr
-	if i := strings.LastIndex(host, ":"); i > 0 {
-		host = host[:i]
+	addr := remote.Addr().Unmap()
+	trusted := false
+	for _, p := range s.TrustedProxies {
+		trusted = trusted || p.Contains(addr)
 	}
-	return host
+	if trusted {
+		// Le proxy ajoute l'adresse qu'il a vue en dernier.
+		if f := r.Header.Get("X-Forwarded-For"); f != "" {
+			parts := strings.Split(f, ",")
+			if a, err := netip.ParseAddr(strings.TrimSpace(parts[len(parts)-1])); err == nil {
+				return a.Unmap().String()
+			}
+		}
+	}
+	return addr.String()
 }

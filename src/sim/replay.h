@@ -15,6 +15,18 @@ namespace sim {
 // comparé qu'à ceux faits sous les mêmes règles.
 constexpr int kRulesVersion = 1;
 
+// Adversaire numéro `index` d'un joueur au vaisseau `playerShip` : son
+// vaisseau et sa personnalité. personality vaut 0 pour des personnalités
+// variées, sinon la personnalité imposée + 1. Le jeu et le vérificateur du
+// classement s'en servent tous deux.
+RacerSetup opponentSetup(int playerShip, int index, int personality);
+
+// Seules les courses en configuration standard comptent au classement : départ
+// arrêté, horloge commune, le joueur en tête de grille et trois adversaires aux
+// personnalités variées. Les autres se jouent, mais hors classement.
+constexpr int kRankedOpponents = 3;
+bool isRanked(const RaceConfig& config, int localIndex);
+
 // Journal d'une course solo : tout ce qu'il faut pour la rejouer à
 // l'identique, la simulation étant déterministe. Le serveur du classement
 // rejoue ainsi chaque course envoyée et recalcule son score.

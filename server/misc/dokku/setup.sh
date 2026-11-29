@@ -38,7 +38,11 @@ dokku ports:set "$APP" http:80:5000
 if [ -z "$(dokku config:get "$APP" SW_ADMIN_TOKEN || true)" ]; then
 	dokku config:set --no-restart "$APP" SW_ADMIN_TOKEN="$(openssl rand -hex 32)"
 fi
-dokku config:set --no-restart "$APP" SW_GOOGLE_CLIENT_IDS="${GOOGLE_CLIENT_IDS:?définissez GOOGLE_CLIENT_IDS}"
+# Le proxy de Dokku joint le conteneur depuis le réseau des conteneurs : son
+# en-tête X-Forwarded-For est cru, celui d'un autre non.
+dokku config:set --no-restart "$APP" \
+	SW_GOOGLE_CLIENT_IDS="${GOOGLE_CLIENT_IDS:?définissez GOOGLE_CLIENT_IDS}" \
+	SW_TRUSTED_PROXIES="${TRUSTED_PROXIES:-172.16.0.0/12}"
 
 echo "Application $APP prête. Déployez depuis le dossier server du dépôt :"
 echo "  make dokku-deploy DOKKU_HOST=dokku@<hôte> DOKKU_APP=$APP"

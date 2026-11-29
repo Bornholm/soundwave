@@ -6,9 +6,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -32,6 +34,16 @@ func (f fakeAuth) Verify(_ context.Context, token string) (auth.Identity, error)
 		return auth.Identity{Subject: sub}, nil
 	}
 	return auth.Identity{}, auth.ErrInvalidToken
+}
+
+// unrankedReplayer rejoue la course pour de bon, mais la déclare hors
+// configuration standard.
+type unrankedReplayer struct{ verify.Verifier }
+
+func (u unrankedReplayer) Replay(ctx context.Context, journal, partition []byte) (verify.Result, error) {
+	r, err := u.Verifier.Replay(ctx, journal, partition)
+	r.Ranked = false
+	return r, err
 }
 
 type client struct {
@@ -118,7 +130,7 @@ func TestLeaderboard(t *testing.T) {
 		Best     bool          `json:"best"`
 		Position int           `json:"position"`
 	}
-	if code := a.do("POST", "/v1/runs", bytes.NewReader(journal), &run); code != 200 || !run.Best || run.Position != 1 || run.Result.Score != 1039 || run.Result.Ship != 2 {
+	if code := a.do("POST", "/v1/runs", bytes.NewReader(journal), &run); code != 200 || !run.Best || run.Position != 1 || run.Result.Score != 1231 || run.Result.Ship != 2 || !run.Result.Ranked {
 		t.Fatalf("course : %d %+v", code, run)
 	}
 	if code := a.do("POST", "/v1/runs", bytes.NewReader(journal), &run); code != 200 || run.Best {
@@ -126,6 +138,20 @@ func TestLeaderboard(t *testing.T) {
 	}
 	if code := a.do("POST", "/v1/runs", bytes.NewReader(journal[:len(journal)-5]), nil); code != 422 {
 		t.Errorf("journal tronqué : %d", code)
+	}
+	// Un journal trafiqué (départ lancé) change la course : il ne finit plus
+	// au même pas et le vérificateur le refuse.
+	rolling := bytes.Clone(journal)
+	rolling[43] = 0
+	if code := a.do("POST", "/v1/runs", bytes.NewReader(rolling), nil); code != 422 {
+		t.Errorf("journal trafiqué : %d", code)
+	}
+	// Une course valable hors configuration standard est refusée au classement.
+	unranked := httptest.NewServer((&Server{Store: db, Auth: fakeAuth{"google-a": "sub-a"}, Replayer: unrankedReplayer{v}}).Handler())
+	defer unranked.Close()
+	var refused apiError
+	if code := (&client{t: t, base: unranked.URL, token: a.token}).do("POST", "/v1/runs", bytes.NewReader(journal), &refused); code != 422 || refused.Code != "unranked" {
+		t.Errorf("course hors configuration standard : %d %+v", code, refused)
 	}
 	if code := (&client{t: t, base: srv.URL}).do("POST", "/v1/runs", bytes.NewReader(journal), nil); code != 401 {
 		t.Errorf("course sans connexion : %d", code)
@@ -153,7 +179,7 @@ func TestLeaderboard(t *testing.T) {
 	}
 	var got board
 	a.do("GET", "/v1/boards/"+neon, nil, &got)
-	if got.Me == nil || got.Me.Name != "Willou" || got.Me.Score != 1039 || got.Me.Country != "FR" {
+	if got.Me == nil || got.Me.Name != "Willou" || got.Me.Score != 1231 || got.Me.Country != "FR" {
 		t.Errorf("place du joueur : %+v", got.Me)
 	}
 
@@ -177,10 +203,25 @@ func TestLeaderboard(t *testing.T) {
 		t.Error("partition téléchargée différente")
 	}
 
-	// Administration, puis suppression du compte : ses scores disparaissent.
+	// Administration : suspension puis levée, avec ?lift sans valeur.
 	if code := b.do("POST", "/v1/admin/players/1/ban", nil, nil); code != 401 {
 		t.Errorf("administration sans jeton : %d", code)
 	}
+	admin := &client{t: t, base: srv.URL, token: "admin"}
+	if code := admin.do("POST", fmt.Sprintf("/v1/admin/players/%d/ban", me.ID), nil, nil); code != 204 {
+		t.Fatalf("suspension : %d", code)
+	}
+	if code := a.do("GET", "/v1/me", nil, nil); code != 401 {
+		t.Errorf("joueur suspendu encore connecté : %d", code)
+	}
+	if code := admin.do("POST", fmt.Sprintf("/v1/admin/players/%d/ban?lift", me.ID), nil, nil); code != 204 {
+		t.Fatalf("levée : %d", code)
+	}
+	if code := a.do("GET", "/v1/me", nil, nil); code != 200 {
+		t.Errorf("suspension non levée : %d", code)
+	}
+
+	// Suppression du compte : ses scores disparaissent.
 	if code := a.do("DELETE", "/v1/me", nil, nil); code != 204 {
 		t.Fatalf("suppression : %d", code)
 	}
@@ -192,11 +233,55 @@ func TestLeaderboard(t *testing.T) {
 		t.Errorf("session d'un compte supprimé : %d", code)
 	}
 
-	// Page web de suppression.
-	resp, _ = http.PostForm(srv.URL+"/compte/suppression", url.Values{"name": {"Willou"}, "contact": {"w@example.org"}})
-	page, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if resp.StatusCode != 200 || !strings.Contains(string(page), "Demande reçue") {
-		t.Errorf("demande de suppression : %d", resp.StatusCode)
+	// Page web de suppression : avec le code que montre le jeu, le compte est
+	// effacé aussitôt ; un mauvais code ne fait rien ; sans code, une demande
+	// est gardée pour l'administration.
+	var mine store.Player
+	b.do("GET", "/v1/me", nil, &mine)
+	if len(mine.DeletionCode) != 10 {
+		t.Fatalf("code de suppression : %q", mine.DeletionCode)
+	}
+	post := func(values url.Values) (int, string) {
+		resp, err := http.PostForm(srv.URL+"/compte/suppression", values)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		return resp.StatusCode, string(page)
+	}
+	if code, _ := post(url.Values{"mode": {"code"}, "name": {mine.Name}, "code": {"ABCDEFGHJK"}}); code != 400 {
+		t.Errorf("mauvais code : %d", code)
+	}
+	if code, page := post(url.Values{"mode": {"code"}, "name": {mine.Name}, "code": {strings.ToLower(mine.DeletionCode)}}); code != 200 || !strings.Contains(page, "Compte supprimé") {
+		t.Errorf("suppression par code : %d", code)
+	}
+	if code := b.do("GET", "/v1/me", nil, nil); code != 401 {
+		t.Errorf("compte supprimé par code encore actif : %d", code)
+	}
+	if code, page := post(url.Values{"mode": {"request"}, "name": {"Willou"}, "contact": {"w@example.org"}}); code != 200 || !strings.Contains(page, "Demande reçue") {
+		t.Errorf("demande de suppression : %d", code)
+	}
+	var requests []store.DeletionRequest
+	if code := admin.do("GET", "/v1/admin/deletion-requests", nil, &requests); code != 200 || len(requests) != 1 || requests[0].Contact != "w@example.org" {
+		t.Errorf("demandes : %d %+v", code, requests)
+	}
+	if code := admin.do("DELETE", fmt.Sprintf("/v1/admin/deletion-requests/%d", requests[0].ID), nil, nil); code != 204 {
+		t.Errorf("demande close : %d", code)
+	}
+}
+
+// X-Forwarded-For n'est cru que d'un proxy déclaré.
+func TestClientIP(t *testing.T) {
+	s := &Server{TrustedProxies: []netip.Prefix{netip.MustParsePrefix("172.16.0.0/12")}}
+	req := httptest.NewRequest("GET", "/", nil)
+	req.Header.Set("X-Forwarded-For", "203.0.113.9, 198.51.100.7")
+	req.RemoteAddr = "172.17.0.1:41234"
+	if got := s.clientIP(req); got != "198.51.100.7" {
+		t.Errorf("derrière le proxy : %s", got)
+	}
+	req.RemoteAddr = "203.0.113.50:5555"
+	if got := s.clientIP(req); got != "203.0.113.50" {
+		t.Errorf("connexion directe, en-tête forgé : %s", got)
 	}
 }

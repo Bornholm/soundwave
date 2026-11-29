@@ -21,6 +21,8 @@ make test
 | `SW_VERIFIER` | vérificateur du jeu |
 | `SW_PARTITIONS` | partitions des morceaux livrés (`assets/partitions`) |
 | `SW_GOOGLE_CLIENT_IDS` | identifiants OAuth acceptés, séparés par des virgules : client Web (Android) et client Bureau (Windows, Linux) |
+| `SW_TRUSTED_PROXIES` | proxys dont `X-Forwarded-For` est cru, en CIDR ; vide, l'adresse de la connexion |
+| `SW_VERIFY_CONCURRENCY` | courses rejouées en même temps, au plus (4) |
 | `SW_ADMIN_TOKEN` | jeton des requêtes d'administration |
 | `SW_LOG_LEVEL` | -4 debug, 0 info |
 
@@ -31,17 +33,20 @@ Les requêtes du joueur portent `Authorization: Bearer <jeton de session>`. Les 
 | Requête | Rôle |
 |---|---|
 | `POST /v1/auth/google` | `{"idToken": "..."}` : jeton d'identité Google contre une session de 180 jours, `{token, expires, player}` |
-| `GET /v1/me` | le joueur : `{id, name, country, continent}` |
+| `GET /v1/me` | le joueur : `{id, name, country, continent, deletionCode}` ; le code de suppression n'est montré qu'à lui |
 | `PATCH /v1/me` | `{"name": "...", "country": "FR"}`, l'un ou l'autre ; pays vide pour l'effacer |
 | `DELETE /v1/me` | efface le compte, ses sessions et ses courses |
 | `GET /v1/songs/{hash}` | un morceau connu : `{builtin, title, duration}` |
 | `GET /v1/songs/{hash}/partition` | sa partition |
 | `PUT /v1/songs/{hash}/partition?title=...` | enregistre la partition d'un morceau perso, contrôlée par le vérificateur |
-| `POST /v1/runs` | le journal d'une course, en binaire ; en-têtes facultatifs `X-Soundwave-Platform` et `X-Soundwave-Version`. Réponse : `{result, best, position}` ; 409 `unknown_song` si la partition manque |
+| `POST /v1/runs` | le journal d'une course, en binaire ; en-têtes facultatifs `X-Soundwave-Platform` et `X-Soundwave-Version`. Réponse : `{result, best, position}` ; 409 `unknown_song` si la partition manque ; 422 `unranked` hors configuration standard (trois adversaires aux personnalités variées, départ arrêté), 422 `rejected` si le vérificateur refuse le journal |
 | `GET /v1/boards/{hash}` | un classement : `rules`, `difficulty` (2 par défaut), `ship` (-1 : tous), `country` ou `continent`, `limit`, `offset`. Réponse : `{entries, me}` |
 | `DELETE /v1/admin/runs/{id}` | administration : retire une course |
-| `POST /v1/admin/players/{id}/ban` | administration : suspend un joueur ; `?lift=1` pour lever |
-| `GET /compte/suppression` | page web de demande de suppression, exigée par Google Play |
+| `POST /v1/admin/players/{id}/ban` | administration : suspend un joueur ; `?lift` pour lever |
+| `DELETE /v1/admin/players/{id}` | administration : efface un compte |
+| `GET /v1/admin/deletion-requests` | administration : demandes de suppression faites sans code |
+| `DELETE /v1/admin/deletion-requests/{id}` | administration : clôt une demande |
+| `GET /compte/suppression` | page web de suppression, exigée par Google Play : avec le pseudo et le code de suppression que montre le jeu, le compte est effacé aussitôt ; sans code, une demande est gardée et traitée à la main après vérification auprès du demandeur |
 
 Les continents sont AF, AN, AS, EU, NA (Amérique centrale et Caraïbes comprises), OC et SA.
 

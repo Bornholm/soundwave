@@ -61,6 +61,25 @@ struct Reader {
 
 } // namespace
 
+RacerSetup opponentSetup(int playerShip, int index, int personality) {
+    RacerSetup ai;
+    ai.ship = (playerShip + 1 + index) % kShipCount;
+    ai.profile = personality == 0 ? index % kProfileCount : personality - 1;
+    return ai;
+}
+
+bool isRanked(const RaceConfig& config, int localIndex) {
+    if (localIndex != 0 || !config.gridStart || config.ownClock || config.racerCount != 1 + kRankedOpponents ||
+        config.racers[0].profile != kHuman)
+        return false;
+    for (int i = 0; i < kRankedOpponents; i++) {
+        const RacerSetup want = opponentSetup(config.racers[0].ship, i, 0);
+        const RacerSetup& got = config.racers[1 + i];
+        if (got.ship != want.ship || got.profile != want.profile) return false;
+    }
+    return true;
+}
+
 Input Replay::quantize(const Input& in) {
     return inputOf(steerCode(in.steer), flagsOf(in));
 }

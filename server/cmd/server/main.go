@@ -4,10 +4,13 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -48,7 +51,15 @@ func run() error {
 	}
 	defer db.Close()
 
-	verifier := verify.Verifier{Binary: conf.Verifier}
+	verifier := verify.Verifier{Binary: conf.Verifier, Slots: make(chan struct{}, max(conf.VerifyConcurrency, 1))}
+	var proxies []netip.Prefix
+	for _, cidr := range conf.TrustedProxies {
+		p, err := netip.ParsePrefix(strings.TrimSpace(cidr))
+		if err != nil {
+			return fmt.Errorf("SW_TRUSTED_PROXIES : %w", err)
+		}
+		proxies = append(proxies, p)
+	}
 	partitionDuration := func(p []byte) (float64, error) {
 		info, err := verifier.Partition(ctx, p)
 		return info.Duration, err
@@ -62,6 +73,8 @@ func run() error {
 		Auth:       &auth.Google{Audiences: conf.GoogleClientIDs},
 		Replayer:   verifier,
 		AdminToken: conf.AdminToken,
+
+		TrustedProxies: proxies,
 	}
 	httpServer := &http.Server{
 		Addr:              conf.ListenAddress(),

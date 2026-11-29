@@ -20,6 +20,12 @@ type Config struct {
 	// client « Web » (celui que demande le jeu sur Android) et le client
 	// « Bureau » (Windows et Linux), séparés par des virgules.
 	GoogleClientIDs []string `env:"GOOGLE_CLIENT_IDS" envSeparator:","`
+	// Proxys dont l'en-tête X-Forwarded-For est cru, en notation CIDR. Vide,
+	// l'adresse du client est celle de la connexion. Derrière Dokku : le réseau
+	// des conteneurs, 172.16.0.0/12.
+	TrustedProxies []string `env:"TRUSTED_PROXIES" envSeparator:","`
+	// Courses rejouées en même temps, au plus.
+	VerifyConcurrency int `env:"VERIFY_CONCURRENCY" envDefault:"4"`
 	// Jeton des requêtes d'administration ; vide, elles sont refusées.
 	AdminToken string `env:"ADMIN_TOKEN"`
 	// Journalisation : -4 debug, 0 info.

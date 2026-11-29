@@ -12,6 +12,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"slices"
@@ -44,9 +46,11 @@ type Google struct {
 	Now       func() time.Time
 	CertsURL  string // vide : celle de Google
 
-	mu      sync.Mutex
-	keys    map[string]*rsa.PublicKey
-	expires time.Time
+	mu        sync.Mutex
+	keys      map[string]*rsa.PublicKey
+	expires   time.Time
+	lastFetch time.Time
+	fetching  chan struct{} // fermé à la fin du téléchargement en cours
 }
 
 func (g *Google) Verify(ctx context.Context, token string) (Identity, error) {
@@ -105,24 +109,73 @@ func (g *Google) now() time.Time {
 	return time.Now()
 }
 
-// key renvoie la clé publique désignée, en rechargeant celles de Google
-// quand elles ont expiré ou qu'une clé inconnue apparaît (rotation).
+// Au plus un téléchargement des clés par minute : un jeton forgé avec une clé
+// inconnue ne déclenche pas une requête vers Google à chaque tentative.
+const minRefresh = time.Minute
+
+// key renvoie la clé publique désignée. Les clés sont rechargées quand elles
+// ont expiré, ou qu'une clé inconnue apparaît (rotation), hors du verrou et
+// une seule fois pour toutes les requêtes qui attendent. Si Google ne répond
+// pas, les clés déjà connues restent servies.
 func (g *Google) key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	if k, ok := g.keys[kid]; ok && g.now().Before(g.expires) {
+	k, known := g.keys[kid]
+	now := g.now()
+	if known && now.Before(g.expires) {
+		g.mu.Unlock()
 		return k, nil
 	}
-	if err := g.refresh(ctx); err != nil {
-		return nil, err
+	if !g.lastFetch.IsZero() && now.Sub(g.lastFetch) < minRefresh {
+		g.mu.Unlock()
+		if known {
+			return k, nil
+		}
+		return nil, fmt.Errorf("%w : clé inconnue", ErrInvalidToken)
 	}
-	if k, ok := g.keys[kid]; ok {
+	var fetchErr error
+	if g.fetching != nil {
+		// Un autre appel télécharge déjà : on attend son résultat.
+		done := g.fetching
+		g.mu.Unlock()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	} else {
+		done := make(chan struct{})
+		g.fetching = done
+		g.lastFetch = now
+		g.mu.Unlock()
+		// Indépendant de la requête qui l'a déclenché : d'autres l'attendent.
+		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		keys, expires, err := g.fetch(fetchCtx)
+		cancel()
+		g.mu.Lock()
+		if err == nil {
+			g.keys, g.expires = keys, expires
+		} else {
+			fetchErr = err
+			slog.WarnContext(ctx, "clés de Google indisponibles, celles en cache restent servies", slog.Any("error", err))
+		}
+		g.fetching = nil
+		close(done)
+		g.mu.Unlock()
+	}
+	g.mu.Lock()
+	k, known = g.keys[kid]
+	g.mu.Unlock()
+	switch {
+	case known:
 		return k, nil
+	case fetchErr != nil:
+		return nil, fetchErr
+	default:
+		return nil, fmt.Errorf("%w : clé inconnue", ErrInvalidToken)
 	}
-	return nil, fmt.Errorf("%w : clé inconnue", ErrInvalidToken)
 }
 
-func (g *Google) refresh(ctx context.Context) error {
+func (g *Google) fetch(ctx context.Context) (map[string]*rsa.PublicKey, time.Time, error) {
 	client := g.Client
 	if client == nil {
 		client = &http.Client{Timeout: 10 * time.Second}
@@ -133,15 +186,15 @@ func (g *Google) refresh(ctx context.Context) error {
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return err
+		return nil, time.Time{}, err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("clés de Google : %w", err)
+		return nil, time.Time{}, fmt.Errorf("clés de Google : %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("clés de Google : statut %d", resp.StatusCode)
+		return nil, time.Time{}, fmt.Errorf("clés de Google : statut %d", resp.StatusCode)
 	}
 	var set struct {
 		Keys []struct {
@@ -151,8 +204,8 @@ func (g *Google) refresh(ctx context.Context) error {
 			E   string `json:"e"`
 		} `json:"keys"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&set); err != nil {
-		return fmt.Errorf("clés de Google : %w", err)
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&set); err != nil {
+		return nil, time.Time{}, fmt.Errorf("clés de Google : %w", err)
 	}
 	keys := map[string]*rsa.PublicKey{}
 	for _, k := range set.Keys {
@@ -166,9 +219,10 @@ func (g *Google) refresh(ctx context.Context) error {
 		}
 		keys[k.Kid] = &rsa.PublicKey{N: new(big.Int).SetBytes(n), E: int(new(big.Int).SetBytes(e).Int64())}
 	}
-	g.keys = keys
-	g.expires = g.now().Add(maxAge(resp.Header.Get("Cache-Control")))
-	return nil
+	if len(keys) == 0 {
+		return nil, time.Time{}, errors.New("clés de Google : aucune clé RSA")
+	}
+	return keys, g.now().Add(maxAge(resp.Header.Get("Cache-Control"))), nil
 }
 
 func maxAge(cacheControl string) time.Duration {

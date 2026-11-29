@@ -86,18 +86,19 @@ func (s *Store) migrate(ctx context.Context) error {
 
 // Player est un joueur, tel que le jeu le voit.
 type Player struct {
-	ID        int64  `json:"id"`
-	Name      string `json:"name"`
-	Country   string `json:"country"`
-	Continent string `json:"continent"`
-	Banned    bool   `json:"-"`
+	ID           int64  `json:"id"`
+	Name         string `json:"name"`
+	Country      string `json:"country"`
+	Continent    string `json:"continent"`
+	DeletionCode string `json:"deletionCode"`
+	Banned       bool   `json:"-"`
 }
 
-const playerColumns = "id, name, country, continent, banned"
+const playerColumns = "id, name, country, continent, deletion_code, banned"
 
 func scanPlayer(row interface{ Scan(...any) error }) (Player, error) {
 	var p Player
-	err := row.Scan(&p.ID, &p.Name, &p.Country, &p.Continent, &p.Banned)
+	err := row.Scan(&p.ID, &p.Name, &p.Country, &p.Continent, &p.DeletionCode, &p.Banned)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrNotFound
 	}
@@ -114,7 +115,7 @@ func (s *Store) PlayerForSubject(ctx context.Context, subject string, now time.T
 	for attempt := 0; attempt < 10; attempt++ {
 		n, _ := rand.Int(rand.Reader, big.NewInt(9000))
 		name := fmt.Sprintf("Pilote%d", 1000+n.Int64())
-		_, err := s.db.ExecContext(ctx, "INSERT INTO players (google_sub, name, created_at) VALUES (?, ?, ?)", subject, name, now.Unix())
+		_, err := s.db.ExecContext(ctx, "INSERT INTO players (google_sub, name, deletion_code, created_at) VALUES (?, ?, ?, ?)", subject, name, newCode(), now.Unix())
 		if err == nil {
 			return scanPlayer(s.db.QueryRowContext(ctx, "SELECT "+playerColumns+" FROM players WHERE google_sub = ?", subject))
 		}
@@ -144,6 +145,25 @@ func (s *Store) DeletePlayer(ctx context.Context, id int64) error {
 	return err
 }
 
+// DeletePlayerByCode efface le compte désigné par son pseudo et son code de
+// suppression. ErrNotFound si l'un ou l'autre ne correspond pas.
+func (s *Store) DeletePlayerByCode(ctx context.Context, name, code string) error {
+	res, err := s.db.ExecContext(ctx, "DELETE FROM players WHERE name = ? AND deletion_code = ? AND deletion_code != ''", name, strings.ToUpper(code))
+	return mustAffect(res, err)
+}
+
+// newCode tire un code de suppression de dix caractères, sans ceux qui se
+// confondent à la lecture (0 et O, 1 et I).
+func newCode() string {
+	const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+	b := make([]byte, 10)
+	for i := range b {
+		n, _ := rand.Int(rand.Reader, big.NewInt(int64(len(alphabet))))
+		b[i] = alphabet[n.Int64()]
+	}
+	return string(b)
+}
+
 func (s *Store) SetBanned(ctx context.Context, id int64, banned bool) error {
 	res, err := s.db.ExecContext(ctx, "UPDATE players SET banned = ? WHERE id = ?", banned, id)
 	return mustAffect(res, err)
@@ -156,7 +176,7 @@ func (s *Store) CreateSession(ctx context.Context, playerID int64, tokenHash []b
 
 // PlayerForSession renvoie le joueur d'une session encore valable.
 func (s *Store) PlayerForSession(ctx context.Context, tokenHash []byte, now time.Time) (Player, error) {
-	return scanPlayer(s.db.QueryRowContext(ctx, "SELECT p.id, p.name, p.country, p.continent, p.banned FROM sessions s JOIN players p ON p.id = s.player_id WHERE s.token_hash = ? AND s.expires_at > ?", tokenHash, now.Unix()))
+	return scanPlayer(s.db.QueryRowContext(ctx, "SELECT p.id, p.name, p.country, p.continent, p.deletion_code, p.banned FROM sessions s JOIN players p ON p.id = s.player_id WHERE s.token_hash = ? AND s.expires_at > ?", tokenHash, now.Unix()))
 }
 
 func (s *Store) PurgeSessions(ctx context.Context, now time.Time) error {
@@ -307,14 +327,31 @@ func scanEntries(rows *sql.Rows) ([]Entry, error) {
 	return entries, rows.Err()
 }
 
-// Board renvoie une page d'un classement.
-func (s *Store) Board(ctx context.Context, q BoardQuery) ([]Entry, error) {
+// Board renvoie une page d'un classement et, si playerID n'est pas nul, la
+// ligne de ce joueur, d'une seule requête.
+func (s *Store) Board(ctx context.Context, q BoardQuery, playerID int64) ([]Entry, *Entry, error) {
 	query, args := q.ranked()
-	rows, err := s.db.QueryContext(ctx, query+" ORDER BY position LIMIT ? OFFSET ?", append(args, q.Limit, q.Offset)...)
+	rows, err := s.db.QueryContext(ctx, query+" WHERE (position > ? AND position <= ?) OR player_id = ? ORDER BY position",
+		append(args, q.Offset, q.Offset+q.Limit, playerID)...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return scanEntries(rows)
+	all, err := scanEntries(rows)
+	if err != nil {
+		return nil, nil, err
+	}
+	page := []Entry{}
+	var me *Entry
+	for i := range all {
+		if playerID != 0 && all[i].PlayerID == playerID {
+			e := all[i]
+			me = &e
+		}
+		if all[i].Position > q.Offset && all[i].Position <= q.Offset+q.Limit {
+			page = append(page, all[i])
+		}
+	}
+	return page, me, nil
 }
 
 // BoardEntry renvoie la place d'un joueur dans un classement.
@@ -332,6 +369,37 @@ func (s *Store) BoardEntry(ctx context.Context, q BoardQuery, playerID int64) (E
 		return Entry{}, ErrNotFound
 	}
 	return entries[0], nil
+}
+
+// DeletionRequest est une demande de suppression faite sans code, à traiter
+// à la main après vérification auprès du demandeur.
+type DeletionRequest struct {
+	ID      int64  `json:"id"`
+	Name    string `json:"name"`
+	Contact string `json:"contact"`
+	Date    int64  `json:"date"`
+}
+
+func (s *Store) DeletionRequests(ctx context.Context) ([]DeletionRequest, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT id, name, contact, created_at FROM deletion_requests ORDER BY created_at")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []DeletionRequest{}
+	for rows.Next() {
+		var d DeletionRequest
+		if err := rows.Scan(&d.ID, &d.Name, &d.Contact, &d.Date); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteDeletionRequest(ctx context.Context, id int64) error {
+	res, err := s.db.ExecContext(ctx, "DELETE FROM deletion_requests WHERE id = ?", id)
+	return mustAffect(res, err)
 }
 
 func (s *Store) AddDeletionRequest(ctx context.Context, name, contact string, now time.Time) error {

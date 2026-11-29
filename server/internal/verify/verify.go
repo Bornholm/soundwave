@@ -18,6 +18,7 @@ import (
 type Result struct {
 	OK         bool    `json:"ok"`
 	Error      string  `json:"error"`
+	Ranked     bool    `json:"ranked"`
 	Rules      int     `json:"rules"`
 	Track      int     `json:"track"`
 	Difficulty int     `json:"difficulty"`
@@ -50,6 +51,9 @@ var ErrRejected = errors.New("refusé par le vérificateur")
 type Verifier struct {
 	Binary  string
 	Timeout time.Duration
+	// Slots borne le nombre de vérifications simultanées : un canal de la
+	// capacité voulue. Nil : pas de limite.
+	Slots chan struct{}
 }
 
 // Replay rejoue une course.
@@ -73,6 +77,14 @@ func (v Verifier) Partition(ctx context.Context, partition []byte) (PartitionInf
 }
 
 func (v Verifier) run(ctx context.Context, out any, files map[string][]byte, args ...string) error {
+	if v.Slots != nil {
+		select {
+		case v.Slots <- struct{}{}:
+			defer func() { <-v.Slots }()
+		case <-ctx.Done():
+			return fmt.Errorf("vérificateur occupé : %w", ctx.Err())
+		}
+	}
 	dir, err := os.MkdirTemp("", "soundwave-verify-")
 	if err != nil {
 		return err
@@ -103,12 +115,21 @@ func (v Verifier) run(ctx context.Context, out any, files map[string][]byte, arg
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	runErr := cmd.Run()
-	// Un refus sort avec le code 1, mais écrit quand même son JSON.
-	if err := json.Unmarshal(stdout.Bytes(), out); err != nil {
-		if runErr != nil {
+	// Code 0 : succès ; code 1 : refus, avec son JSON. Tout autre code (arrêt
+	// sur délai, plantage) est une erreur, même si la sortie se lit.
+	code := 0
+	if runErr != nil {
+		var exit *exec.ExitError
+		if !errors.As(runErr, &exit) || exit.ExitCode() != 1 {
 			return fmt.Errorf("vérificateur : %w", runErr)
 		}
-		return fmt.Errorf("vérificateur : réponse illisible : %w", err)
+		code = 1
 	}
-	return nil
+	var status struct {
+		OK *bool `json:"ok"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &status); err != nil || status.OK == nil || *status.OK != (code == 0) {
+		return fmt.Errorf("vérificateur : réponse incohérente (code %d)", code)
+	}
+	return json.Unmarshal(stdout.Bytes(), out)
 }

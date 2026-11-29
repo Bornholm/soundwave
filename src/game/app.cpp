@@ -309,8 +309,9 @@ RaceConfig App::withOpponents(RaceConfig base, int count) const {
     for (int i = 0; i < count && base.racerCount < sim::kMaxVehicles; i++) {
         RacerSetup& ai = base.racers[base.racerCount++];
         std::snprintf(ai.name, sizeof(ai.name), "%s", kAiNames[i % 7]);
-        ai.ship = (ship + 1 + i) % sim::kShipCount;
-        ai.profile = personality == 0 ? i % sim::kProfileCount : personality - 1;
+        const RacerSetup setup = sim::opponentSetup(ship, i, personality);
+        ai.ship = setup.ship;
+        ai.profile = setup.profile;
     }
     base.difficulty = settings.difficulty;
     (void)humans;

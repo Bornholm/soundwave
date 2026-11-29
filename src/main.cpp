@@ -299,6 +299,15 @@ int runHeadless(const Options& opt) {
         if (!opt.replayOut.empty()) {
             // Course pilotée par des commandes scriptées, comme par un joueur,
             // jusqu'à l'arrivée ; son journal est écrit pour le vérificateur.
+            // Configuration d'une course solo, celle qui compte au classement.
+            config.gridStart = true;
+            config.racerCount = 1 + sim::kRankedOpponents;
+            config.racers[0].profile = sim::kHuman;
+            for (int i = 0; i < sim::kRankedOpponents; i++) {
+                const sim::RacerSetup ai = sim::opponentSetup(config.racers[0].ship, i, 0);
+                config.racers[1 + i].ship = ai.ship;
+                config.racers[1 + i].profile = ai.profile;
+            }
             app.startQuickRace(config, false);
             for (int t = 0; t < 60 * 60 * 20 && !race.finished(); t++) {
                 game::Controls c;

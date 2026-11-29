@@ -73,10 +73,10 @@ int main(int argc, char** argv) {
     if (!me.finished) return fail("course inachevée");
     const int rank = sim::rankOf(session.world, local);
     const game::Score score = game::computeScore(tally, rank, session.world.count, replay.config.difficulty);
-    std::printf("{\"ok\":true,\"rules\":%d,\"track\":%d,\"difficulty\":%d,\"ship\":%d,\"racers\":%d,\"rank\":%d,"
+    std::printf("{\"ok\":true,\"ranked\":%s,\"rules\":%d,\"track\":%d,\"difficulty\":%d,\"ship\":%d,\"racers\":%d,\"rank\":%d,"
                 "\"ticks\":%zu,\"time\":%.6f,\"score\":%d,\"grade\":\"%c\",\"place\":%d,\"tempo\":%d,\"clean\":%d,"
                 "\"items\":%d,\"hits\":%d,\"pickups\":%d}\n",
-                replay.rules, replay.config.track, replay.config.difficulty, replay.config.racers[local].ship,
+                sim::isRanked(replay.config, local) ? "true" : "false", replay.rules, replay.config.track, replay.config.difficulty, replay.config.racers[local].ship,
                 session.world.count, rank, replay.inputs.size(), static_cast<double>(me.finishTime), score.total,
                 score.grade, score.place, score.tempo, score.clean, score.items, tally.hits, tally.pickups);
     return 0;

@@ -57,12 +57,12 @@ func TestGoogleVerify(t *testing.T) {
 		t.Errorf("client de bureau refusé : %v", err)
 	}
 	for name, bad := range map[string]string{
-		"audience":  sign(header, claims(func(c map[string]any) { c["aud"] = "autre" })),
-		"émetteur":  sign(header, claims(func(c map[string]any) { c["iss"] = "https://evil.example" })),
-		"expiré":    sign(header, claims(func(c map[string]any) { c["exp"] = now.Add(-time.Hour).Unix() })),
-		"clé":       sign(map[string]any{"alg": "RS256", "kid": "k2"}, claims(nil)),
+		"audience":   sign(header, claims(func(c map[string]any) { c["aud"] = "autre" })),
+		"émetteur":   sign(header, claims(func(c map[string]any) { c["iss"] = "https://evil.example" })),
+		"expiré":     sign(header, claims(func(c map[string]any) { c["exp"] = now.Add(-time.Hour).Unix() })),
+		"clé":        sign(map[string]any{"alg": "RS256", "kid": "k2"}, claims(nil)),
 		"algorithme": sign(map[string]any{"alg": "none", "kid": "k1"}, claims(nil)),
-		"forme":     "pas.un.jeton",
+		"forme":      "pas.un.jeton",
 	} {
 		if _, err := g.Verify(ctx, bad); err == nil {
 			t.Errorf("jeton %s accepté", name)
@@ -73,5 +73,49 @@ func TestGoogleVerify(t *testing.T) {
 	key = other
 	if _, err := g.Verify(ctx, sign(header, claims(nil))); err == nil {
 		t.Error("signature d'une autre clé acceptée")
+	}
+}
+
+// Une clé inconnue ne relance pas le téléchargement avant une minute, et une
+// panne de Google laisse servir les clés déjà connues.
+func TestGoogleRefresh(t *testing.T) {
+	key, _ := rsa.GenerateKey(rand.Reader, 2048)
+	b64 := base64.RawURLEncoding.EncodeToString
+	fetches, down := 0, false
+	certs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fetches++
+		if down {
+			http.Error(w, "panne", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Cache-Control", "max-age=600")
+		json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{{
+			"kid": "k1", "kty": "RSA", "n": b64(key.N.Bytes()), "e": b64(big.NewInt(int64(key.E)).Bytes()),
+		}}})
+	}))
+	defer certs.Close()
+	now := time.Unix(1_800_000_000, 0)
+	g := &Google{Audiences: []string{"web"}, CertsURL: certs.URL, Now: func() time.Time { return now }}
+	ctx := context.Background()
+
+	if _, err := g.key(ctx, "k1"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		if _, err := g.key(ctx, "inconnue"); err == nil {
+			t.Fatal("clé inconnue acceptée")
+		}
+	}
+	if fetches != 1 {
+		t.Errorf("%d téléchargements pour des clés inconnues, 1 attendu", fetches)
+	}
+	// Les clés expirent et Google est en panne : la clé connue reste servie.
+	now = now.Add(time.Hour)
+	down = true
+	if _, err := g.key(ctx, "k1"); err != nil {
+		t.Errorf("clé en cache refusée pendant une panne : %v", err)
+	}
+	if fetches != 2 {
+		t.Errorf("%d téléchargements, 2 attendus", fetches)
 	}
 }
