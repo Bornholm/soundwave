@@ -27,6 +27,13 @@ struct Ui {
     // Ligne « libellé  < valeur > ». Renvoie -1, 0 ou +1.
     int selector(glm::vec2 center, float halfWidth, const char* label, const char* value);
 
+    // En-tête de colonne d'une table, qui la trie. `order` : 0 si la table
+    // n'est pas triée sur cette colonne, 1 en ordre croissant, -1 décroissant.
+    // Le libellé s'aligne comme les cellules de la colonne.
+    bool header(glm::vec2 center, glm::vec2 half, const char* label, gfx::Align align, int order);
+    // Ligne d'une table, sans cadre : surlignée quand elle a le focus.
+    // Renvoie vrai quand on la choisit.
+    bool row(glm::vec2 center, glm::vec2 half);
     // Ligne « libellé  valeur > » qui ouvre un autre écran.
     bool link(glm::vec2 center, float halfWidth, const char* label, const char* value);
     // Assombrit toute l'image, pour que les menus se lisent sur le décor.

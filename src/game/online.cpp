@@ -339,13 +339,33 @@ void Online::requestBoard(const BoardQuery& query) {
 
 // --- Morceaux du joueur
 
-void Online::requestSongs(const std::string& search, int offset, int limit) {
+void Online::requestStats(const std::vector<std::string>& hashes) {
+    if (hashes.empty()) return;
+    std::string body = "{\"hashes\":[";
+    for (size_t i = 0; i < hashes.size() && i < 200; i++) body += (i ? "," : "") + core::Json::quote(hashes[i]);
+    body += "]}";
+    core::HttpRequest req = request("POST", "/v1/songs/stats");
+    req.headers.emplace_back("Content-Type", "application/json");
+    req.body.assign(body.begin(), body.end());
+    http_.send(req, [this](const core::HttpResponse& res) {
+        const core::Json j = core::Json::parse(res.text());
+        const core::Json& stats = j["stats"];
+        for (size_t i = 0; i < stats.size(); i++) {
+            SongEntry& e = stats_[stats[i]["hash"].asString()];
+            e.players = stats[i]["players"].asInt();
+            e.lastRun = stats[i]["lastRun"].asInt64();
+        }
+    });
+}
+
+void Online::requestSongs(const std::string& search, const char* sort, bool ascending, int offset, int limit) {
     songList_ = SongList{};
     songList_.search = search;
     songList_.offset = offset;
     songList_.loading = true;
     const int serial = ++songSerial_;
-    const std::string path = "/v1/songs?q=" + urlEncode(search) + "&offset=" + std::to_string(offset) + "&limit=" + std::to_string(limit);
+    const std::string path = "/v1/songs?q=" + urlEncode(search) + "&sort=" + sort + "&order=" + (ascending ? "asc" : "desc") +
+                             "&offset=" + std::to_string(offset) + "&limit=" + std::to_string(limit);
     http_.send(request("GET", path), [this, serial](const core::HttpResponse& res) {
         if (serial != songSerial_) return; // une recherche plus récente l'a remplacée
         songList_.loading = false;
@@ -363,6 +383,7 @@ void Online::requestSongs(const std::string& search, int offset, int limit) {
             e.title = songs[i]["title"].asString();
             e.duration = static_cast<float>(songs[i]["duration"].asNumber());
             e.players = songs[i]["players"].asInt();
+            e.lastRun = songs[i]["lastRun"].asInt64();
             if (e.hash.size() == 64) songList_.songs.push_back(std::move(e));
         }
     });

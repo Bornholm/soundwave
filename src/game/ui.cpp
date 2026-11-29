@@ -15,6 +15,7 @@ using glm::vec4;
 
 const vec4 kWhite{1.0f, 1.0f, 1.0f, 1.0f};
 const vec4 kCyan{0.25f, 0.92f, 1.0f, 1.0f};
+const vec4 kYellow{1.0f, 0.80f, 0.25f, 1.0f};
 
 vec4 withAlpha(vec4 c, float a) { return {c.r, c.g, c.b, c.a * a}; }
 
@@ -107,6 +108,41 @@ int Ui::selector(vec2 center, float halfWidth, const char* label, const char* va
     }
     hud->text(FontId::Bold, value, valueC + vec2(0.0f, 10.0f), 28.0f, kWhite, Align::Center);
     return delta;
+}
+
+bool Ui::header(vec2 center, vec2 half, const char* label, gfx::Align align, int order) {
+    label = tr(label);
+    int index = count++;
+    bool focused = index == focus;
+    bool hit = tapped(center, half);
+    if (hit) focus = index;
+    if (focused) hud->roundRect(center, half, 8.0f, vec4(0.05f, 0.14f, 0.22f, 0.7f), kCyan, 2.0f);
+    const float size = 19.0f;
+    const vec4 color = order != 0 ? kYellow : (focused ? kWhite : withAlpha(kWhite, 0.55f));
+    float x = align == gfx::Align::Left ? center.x - half.x + 12.0f : align == gfx::Align::Right ? center.x + half.x - 12.0f : center.x;
+    // Le chevron du sens du tri, du côté libre du libellé.
+    const float width = hud->textWidth(FontId::Bold, label, size);
+    if (order != 0) {
+        const float cx = align == gfx::Align::Right ? x - width - 14.0f : (align == gfx::Align::Left ? x + width + 14.0f : x + width * 0.5f + 14.0f);
+        const float dy = order > 0 ? 1.0f : -1.0f; // pointe vers le haut : croissant
+        const vec2 c{cx, center.y};
+        hud->line(c + vec2(-7.0f, 4.0f * dy), c + vec2(0.0f, -4.0f * dy), 3.5f, kYellow);
+        hud->line(c + vec2(0.0f, -4.0f * dy), c + vec2(7.0f, 4.0f * dy), 3.5f, kYellow);
+    }
+    hud->text(FontId::Bold, label, vec2(x, center.y + size * 0.36f), size, color, align);
+    return hit || (focused && in.accept);
+}
+
+bool Ui::row(vec2 center, vec2 half) {
+    int index = count++;
+    bool focused = index == focus;
+    bool hit = tapped(center, half);
+    if (hit) focus = index;
+    if (focused) {
+        const float pulse = 0.75f + 0.25f * std::sin(time * 6.0f);
+        hud->roundRect(center, half, 8.0f, vec4(0.05f, 0.16f, 0.26f, 0.75f), withAlpha(kCyan, 0.5f + 0.4f * pulse), 1.8f);
+    }
+    return hit || (focused && in.accept);
 }
 
 bool Ui::link(vec2 center, float halfWidth, const char* label, const char* value) {

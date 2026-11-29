@@ -7,7 +7,7 @@
 | `--check-update` | interroge GitHub sur la dernière version publiée, l'affiche et quitte. Windows et Linux seulement |
 | `--pause` | avec `--headless`, ouvre le menu de course, qui met la course en pause |
 | `--ghost` | avec `--headless`, ajoute un fantôme : la même course pilotée par l'ordinateur sur le vaisseau suivant |
-| `--page N` | avec `--screen tutoriel`, page du tutoriel, de 0 à 8 |
+| `--page N` | avec `--screen tutoriel`, page du tutoriel, de 0 à 8 ; avec `--screen choix-classement`, onglet, de 0 à 2 |
 | `--autopilot` | l'ordinateur pilote aussi le vaisseau du joueur |
 | `--lang fr`, `--lang en`, `--lang es` | langue de l'interface pour ce lancement |
 | `--touch`, `--swap` | affiche les boutons tactiles comme sur un téléphone ; inverse leur disposition |

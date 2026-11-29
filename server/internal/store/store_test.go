@@ -83,20 +83,40 @@ func TestSongs(t *testing.T) {
 	run(4, "suspect", 0)
 	run(1, "livre", 0)
 
-	got, total, err := s.Songs(ctx, "", 10, 0)
+	got, total, err := s.Songs(ctx, "", SortPlayers, false, 10, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if total != 2 || len(got) != 2 || got[0].Title != songs["pulse"].Title || got[0].Players != 2 || got[1].Players != 1 {
 		t.Errorf("liste : %d %+v", total, got)
 	}
-	if got, total, _ := s.Songs(ctx, "pulse", 1, 1); total != 2 || len(got) != 1 || got[0].Title != songs["cent"].Title {
+	if got, total, _ := s.Songs(ctx, "pulse", SortPlayers, false, 1, 1); total != 2 || len(got) != 1 || got[0].Title != songs["cent"].Title {
 		t.Errorf("recherche paginée : %d %+v", total, got)
 	}
-	if got, total, _ := s.Songs(ctx, "100%", 10, 0); total != 1 || got[0].Title != songs["cent"].Title {
+	if got, total, _ := s.Songs(ctx, "100%", SortPlayers, false, 10, 0); total != 1 || got[0].Title != songs["cent"].Title {
 		t.Errorf("recherche d'un %% : %d %+v", total, got)
 	}
-	if _, total, _ := s.Songs(ctx, "%", 10, 0); total != 1 {
+	if _, total, _ := s.Songs(ctx, "%", SortPlayers, false, 10, 0); total != 1 {
 		t.Errorf("« %% » pris pour un joker : %d", total)
+	}
+	// Tris : par titre, par durée, et un tri inconnu retombe sur les pilotes.
+	if got, _, _ := s.Songs(ctx, "", SortTitle, true, 10, 0); got[0].Title != songs["cent"].Title {
+		t.Errorf("tri par titre : %+v", got)
+	}
+	if got, _, _ := s.Songs(ctx, "", SortDuration, false, 10, 0); got[0].Title != songs["pulse"].Title {
+		t.Errorf("tri par durée : %+v", got)
+	}
+	if got, _, _ := s.Songs(ctx, "", SongSort("1; DROP TABLE songs"), true, 10, 0); len(got) != 2 {
+		t.Errorf("tri inconnu : %+v", got)
+	}
+	// Statistiques de morceaux donnés, livrés compris ; un morceau jamais couru est absent.
+	stats, err := s.SongStats(ctx, [][]byte{[]byte("pulse"), []byte("livre"), []byte("seul")})
+	if err != nil || len(stats) != 2 {
+		t.Fatalf("statistiques : %v %+v", err, stats)
+	}
+	for _, st := range stats {
+		if (string(st.Hash) == "pulse" && st.Players != 2) || (string(st.Hash) == "livre" && st.Players != 1) {
+			t.Errorf("statistiques : %+v", st)
+		}
 	}
 }

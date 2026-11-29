@@ -116,6 +116,11 @@ struct App {
     // Écran de choix du morceau : onglet (livrés, les miens, tous), page,
     // recherche dans la liste publique.
     int pickTab = 0, pickPage = 0;
+    // Tri de la table : -1 l'ordre de l'onglet, sinon titre, durée, pilotes
+    // ou dernière course.
+    int pickSort = -1;
+    bool pickAscending = false;
+    int pickStatsTab = -1; // onglet dont les statistiques ont été demandées
     char pickSearch[48] = "";
     bool pickTyping = false;
     double pickTypedAt = 0.0;

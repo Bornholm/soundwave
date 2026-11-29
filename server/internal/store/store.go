@@ -251,12 +251,42 @@ type SongSummary struct {
 	Title    string  `json:"title"`
 	Duration float64 `json:"duration"`
 	Players  int     `json:"players"` // pilotes classés, joueurs suspendus exclus
+	LastRun  int64   `json:"lastRun"` // date de la dernière course, en secondes Unix
 }
 
-// Songs liste les morceaux du joueur courus au moins une fois, les plus
-// courus d'abord. `search` filtre sur le titre, sans tenir compte de la casse
-// des lettres sans accent.
-func (s *Store) Songs(ctx context.Context, search string, limit, offset int) ([]SongSummary, int, error) {
+// SongSort ordonne la liste publique.
+type SongSort string
+
+const (
+	SortPlayers  SongSort = "players"
+	SortTitle    SongSort = "title"
+	SortDuration SongSort = "duration"
+	SortRecent   SongSort = "recent"
+)
+
+// songOrder rend la clause ORDER BY d'un tri, choisie dans une liste fermée.
+// Les ex aequo se départagent toujours de la même façon, pour une pagination
+// stable.
+func songOrder(sort SongSort, ascending bool) string {
+	column := map[SongSort]string{
+		SortPlayers:  "players",
+		SortTitle:    "s.title COLLATE NOCASE",
+		SortDuration: "s.duration",
+		SortRecent:   "last_run",
+	}[sort]
+	if column == "" {
+		column = "players"
+	}
+	direction := " DESC"
+	if ascending {
+		direction = " ASC"
+	}
+	return column + direction + ", players DESC, s.title COLLATE NOCASE, s.hash"
+}
+
+// Songs liste les morceaux du joueur courus au moins une fois. `search`
+// filtre sur le titre, sans tenir compte de la casse des lettres sans accent.
+func (s *Store) Songs(ctx context.Context, search string, sort SongSort, ascending bool, limit, offset int) ([]SongSummary, int, error) {
 	pattern := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(search) + "%"
 	const from = ` FROM songs s JOIN runs r ON r.song_hash = s.hash JOIN players p ON p.id = r.player_id
 		WHERE s.builtin IS NULL AND p.banned = 0 AND s.title LIKE ? ESCAPE '\'`
@@ -264,8 +294,8 @@ func (s *Store) Songs(ctx context.Context, search string, limit, offset int) ([]
 	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(DISTINCT s.hash)"+from, pattern).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT s.hash, s.title, s.duration, COUNT(DISTINCT r.player_id) AS players"+from+
-		" GROUP BY s.hash ORDER BY players DESC, s.title COLLATE NOCASE, s.hash LIMIT ? OFFSET ?", pattern, limit, offset)
+	rows, err := s.db.QueryContext(ctx, "SELECT s.hash, s.title, s.duration, COUNT(DISTINCT r.player_id) AS players, MAX(r.created_at) AS last_run"+from+
+		" GROUP BY s.hash ORDER BY "+songOrder(sort, ascending)+" LIMIT ? OFFSET ?", pattern, limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -273,12 +303,39 @@ func (s *Store) Songs(ctx context.Context, search string, limit, offset int) ([]
 	out := []SongSummary{}
 	for rows.Next() {
 		var song SongSummary
-		if err := rows.Scan(&song.Hash, &song.Title, &song.Duration, &song.Players); err != nil {
+		if err := rows.Scan(&song.Hash, &song.Title, &song.Duration, &song.Players, &song.LastRun); err != nil {
 			return nil, 0, err
 		}
 		out = append(out, song)
 	}
 	return out, total, rows.Err()
+}
+
+// SongStats rend, pour des morceaux donnés, le nombre de pilotes classés et
+// la date de la dernière course. Un morceau jamais couru est absent.
+func (s *Store) SongStats(ctx context.Context, hashes [][]byte) ([]SongSummary, error) {
+	if len(hashes) == 0 {
+		return []SongSummary{}, nil
+	}
+	args := make([]any, len(hashes))
+	for i, h := range hashes {
+		args[i] = h
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT r.song_hash, COUNT(DISTINCT r.player_id), MAX(r.created_at) FROM runs r JOIN players p ON p.id = r.player_id"+
+		" WHERE p.banned = 0 AND r.song_hash IN (?"+strings.Repeat(", ?", len(hashes)-1)+") GROUP BY r.song_hash", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SongSummary{}
+	for rows.Next() {
+		var song SongSummary
+		if err := rows.Scan(&song.Hash, &song.Players, &song.LastRun); err != nil {
+			return nil, err
+		}
+		out = append(out, song)
+	}
+	return out, rows.Err()
 }
 
 // RenameSong change le titre d'un morceau du joueur (modération).

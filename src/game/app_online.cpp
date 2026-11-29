@@ -14,6 +14,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 
 namespace game {
 
@@ -306,18 +307,22 @@ void App::drawBoardSongs() {
         pickTyping = false;
     };
     for (int i = 0; i < 3; i++) {
-        if (ui.button({430.0f + 370.0f * static_cast<float>(i), 160.0f}, {175.0f, 32.0f}, kTabs[i], true, i == pickTab ? kYellow : kCyan) &&
+        if (ui.button({430.0f + 370.0f * static_cast<float>(i), 150.0f}, {175.0f, 30.0f}, kTabs[i], true, i == pickTab ? kYellow : kCyan) &&
             i != pickTab) {
             pickTab = i;
             pickPage = 0;
+            pickSort = -1;
             stopTyping();
             ui.focus = i;
         }
     }
 
     // Recherche, dans la liste publique seulement.
-    float top = 240.0f;
-    int rows = 8;
+    // Encarts empilés, séparés d'un même écart : onglets, recherche, table,
+    // pages, retour. `cursor` est le haut du prochain encart.
+    constexpr float kGap = 16.0f;
+    float cursor = 180.0f + kGap; // sous les onglets
+    int rows = 7;
     if (pickTab == 2) {
         if (pickTyping) {
             size_t len = std::strlen(pickSearch);
@@ -344,7 +349,7 @@ void App::drawBoardSongs() {
         }
         const bool blink = pickTyping && static_cast<int>(now * 2.0) % 2 == 0;
         std::snprintf(buf, sizeof(buf), "%s%s", pickSearch, blink ? "_" : "");
-        if (ui.link({800.0f, top}, 500.0f, "RECHERCHE", buf[0] ? buf : tr("Toucher pour chercher"))) {
+        if (ui.link({800.0f, cursor + 40.0f}, 500.0f, "RECHERCHE", buf[0] ? buf : tr("Toucher pour chercher"))) {
             if (pickTyping) {
                 stopTyping();
             } else {
@@ -353,69 +358,162 @@ void App::drawBoardSongs() {
             }
         }
         if (pickTyping && ui.in.accept) stopTyping();
-        top += 66.0f;
-        rows = 7;
+        cursor += 80.0f + kGap;
+        rows = 6;
     }
 
-    // Les morceaux de l'onglet, page par page.
+    // Les morceaux de l'onglet.
+    static const char* const kSortKeys[] = {"title", "duration", "players", "recent"};
     std::vector<SongEntry> list;
     int total = 0;
     const char* empty = nullptr;
-    if (pickTab == 0) {
-        for (int i = 0; i < sim::kTrackCount; i++) {
-            SongEntry e;
-            e.builtin = i;
-            e.hash = boardSongHash(i);
-            list.push_back(e);
-        }
-        total = static_cast<int>(list.size());
-    } else if (pickTab == 1) {
-        // Le morceau chargé d'abord, puis ceux publiés ou reconnus.
-        if (track == sim::kCustomTrack) list.push_back(currentSong());
-        for (const SongEntry& e : online.mySongs())
-            if (list.empty() || e.hash != list.front().hash) list.push_back(e);
-        total = static_cast<int>(list.size());
-        empty = "Vos morceaux publiés apparaîtront ici";
-    } else {
-        // La liste publique vient du serveur, une page à la fois, après une
-        // courte pause dans la frappe.
-        const std::string key = std::string(pickSearch) + "|" + std::to_string(pickPage);
+    if (pickTab == 2) {
+        // La liste publique vient du serveur, triée et découpée par lui, une
+        // page à la fois, après une courte pause dans la frappe.
+        const int sort = pickSort < 0 ? 2 : pickSort;
+        const bool ascending = pickSort < 0 ? false : pickAscending;
+        const std::string key = std::string(pickSearch) + "|" + std::to_string(pickPage) + "|" + kSortKeys[sort] + (ascending ? "+" : "-");
         if (key != pickRequested && now - pickTypedAt > 0.4) {
             pickRequested = key;
-            online.requestSongs(pickSearch, pickPage * rows, rows);
+            online.requestSongs(pickSearch, kSortKeys[sort], ascending, pickPage * rows, rows);
         }
         const SongList& l = online.songList();
         list = l.songs;
         total = l.total;
         empty = l.loading ? "Chargement..." : l.failed ? "Liste injoignable" : "Aucun morceau trouvé";
+    } else {
+        if (pickTab == 0) {
+            for (int i = 0; i < sim::kTrackCount; i++) {
+                SongEntry e;
+                e.builtin = i;
+                e.hash = boardSongHash(i);
+                e.duration = Music::partition(i).duration;
+                list.push_back(e);
+            }
+        } else {
+            // Le morceau chargé d'abord, puis ceux publiés ou reconnus.
+            if (track == sim::kCustomTrack) list.push_back(currentSong());
+            for (const SongEntry& e : online.mySongs())
+                if (list.empty() || e.hash != list.front().hash) list.push_back(e);
+            empty = "Vos morceaux publiés apparaîtront ici";
+        }
+        // Pilotes et dernière course : demandés au serveur à l'ouverture de
+        // l'onglet, puis triés ici.
+        if (pickStatsTab != pickTab) {
+            pickStatsTab = pickTab;
+            std::vector<std::string> hashes;
+            for (const SongEntry& e : list) hashes.push_back(e.hash);
+            online.requestStats(hashes);
+        }
+        for (SongEntry& e : list) {
+            const auto it = online.stats().find(e.hash);
+            if (it != online.stats().end()) {
+                e.players = it->second.players;
+                e.lastRun = it->second.lastRun;
+            }
+        }
+        if (pickSort >= 0) {
+            std::stable_sort(list.begin(), list.end(), [&](const SongEntry& a, const SongEntry& b) {
+                int c = 0;
+                switch (pickSort) {
+                case 0: c = SDL_strcasecmp(songName(a).c_str(), songName(b).c_str()); break;
+                case 1: c = a.duration < b.duration ? -1 : a.duration > b.duration ? 1 : 0; break;
+                case 2: c = a.players - b.players; break;
+                default: c = a.lastRun < b.lastRun ? -1 : a.lastRun > b.lastRun ? 1 : 0; break;
+                }
+                return pickAscending ? c < 0 : c > 0;
+            });
+        }
+        total = static_cast<int>(list.size());
     }
     const int pages = std::max(1, (total + rows - 1) / rows);
     pickPage = std::clamp(pickPage, 0, pages - 1);
+
+    // En-têtes : toucher une colonne trie dessus, la toucher encore inverse
+    // le sens. Les noms montent, les nombres et les dates descendent d'abord.
+    const float tableLeft = 280.0f, tableRight = 1320.0f;
+    const float colDuration = 880.0f, colPlayers = 1010.0f, colLast = 1300.0f;
+    const float panelTop = cursor;
+    const float headerY = panelTop + 22.0f;
+    const float rowTop = panelTop + 70.0f;
+    struct Column {
+        const char* label;
+        vec2 center, half;
+        gfx::Align align;
+        bool ascendingFirst;
+    };
+    const Column columns[] = {
+        {"MORCEAU", {tableLeft + 150.0f, headerY}, {150.0f, 20.0f}, Align::Left, true},
+        {"DURÉE", {colDuration - 55.0f, headerY}, {65.0f, 20.0f}, Align::Right, true},
+        {"PILOTES", {colPlayers - 55.0f, headerY}, {65.0f, 20.0f}, Align::Right, false},
+        {"DERNIÈRE COURSE", {colLast - 120.0f, headerY}, {130.0f, 20.0f}, Align::Right, false},
+    };
+    const float tableBottom = rowTop + 56.0f * static_cast<float>(rows - 1) + 34.0f;
+    ui.panel({(tableLeft + tableRight) * 0.5f, (panelTop + tableBottom) * 0.5f},
+             {(tableRight - tableLeft) * 0.5f + 4.0f, (tableBottom - panelTop) * 0.5f});
+    const int shownSort = pickTab == 2 && pickSort < 0 ? 2 : pickSort;
+    const bool shownAscending = pickTab == 2 && pickSort < 0 ? false : pickAscending;
+    for (int c = 0; c < 4; c++) {
+        const int order = shownSort == c ? (shownAscending ? 1 : -1) : 0;
+        if (ui.header(columns[c].center, columns[c].half, columns[c].label, columns[c].align, order)) {
+            if (shownSort == c) {
+                pickAscending = !shownAscending;
+            } else {
+                pickAscending = columns[c].ascendingFirst;
+            }
+            pickSort = c;
+            pickPage = 0;
+        }
+    }
+
+    // Lignes, dans un seul cadre avec les en-têtes : la ligne entière choisit
+    // le morceau. Des filets légers les séparent.
     const size_t first = pickTab == 2 ? 0 : static_cast<size_t>(pickPage * rows);
-    const vec2 rowHalf{520.0f, 26.0f};
+    const vec2 rowHalf{(tableRight - tableLeft) * 0.5f - 8.0f, 24.0f};
+    const int64_t today = static_cast<int64_t>(std::time(nullptr));
     for (int i = 0; i < rows && first + static_cast<size_t>(i) < list.size(); i++) {
         const SongEntry& e = list[first + static_cast<size_t>(i)];
-        const vec2 at{800.0f, top + 62.0f * static_cast<float>(i)};
+        const vec2 at{(tableLeft + tableRight) * 0.5f, rowTop + 56.0f * static_cast<float>(i)};
         const bool current = e.hash == boardPick.hash;
-        if (ui.button(at, rowHalf, clip(songName(e).c_str(), 40).c_str(), true, current ? kYellow : kCyan)) {
+        if (i > 0) ui.hud->line({tableLeft + 16.0f, at.y - 28.0f}, {tableRight - 16.0f, at.y - 28.0f}, 1.0f, vec4(0.5f, 0.7f, 1.0f, 0.16f));
+        if (ui.row(at, rowHalf)) {
             stopTyping();
             boardPick = e;
             go(Screen::Board);
             return;
         }
-        if (e.players > 0) {
-            std::snprintf(buf, sizeof(buf), tr(e.players == 1 ? "%d pilote" : "%d pilotes"), e.players);
-            ui.text(at + vec2(rowHalf.x - 18.0f, 8.0f), buf, 18.0f, kDim, Align::Right);
+        const float base = at.y + 8.0f;
+        ui.text({tableLeft + 22.0f, base}, clip(songName(e).c_str(), 30).c_str(), 22.0f, current ? kYellow : kWhite, Align::Left, FontId::Bold);
+        if (e.duration > 0.0f) {
+            const int seconds = static_cast<int>(e.duration);
+            std::snprintf(buf, sizeof(buf), "%d:%02d", seconds / 60, seconds % 60);
+            ui.text({colDuration, base}, buf, 20.0f, kDim, Align::Right);
         }
+        std::snprintf(buf, sizeof(buf), "%d", e.players);
+        ui.text({colPlayers, base}, e.players > 0 ? buf : "-", 20.0f, kDim, Align::Right);
+        // Dernière course, en jours.
+        const char* last = "-";
+        if (e.lastRun > 0 && today > 0) {
+            const int64_t days = std::max<int64_t>(0, (today - e.lastRun) / 86400);
+            if (days == 0) last = tr("aujourd'hui");
+            else if (days == 1) last = tr("hier");
+            else {
+                std::snprintf(buf, sizeof(buf), tr(days < 60 ? "il y a %d j" : days < 730 ? "il y a %d mois" : "il y a %d ans"),
+                              static_cast<int>(days < 60 ? days : days < 730 ? days / 30 : days / 365));
+                last = buf;
+            }
+        }
+        ui.text({colLast, base}, last, 20.0f, kDim, Align::Right);
     }
-    if (list.empty() && empty) ui.text({800.0f, top + 40.0f}, empty, 22.0f, kQuiet);
+    if (list.empty() && empty) ui.text({800.0f, rowTop + 10.0f}, empty, 22.0f, kQuiet);
 
-    const float bottom = top + 62.0f * static_cast<float>(rows) + 10.0f;
+    float below = tableBottom + kGap;
     if (pages > 1) {
         std::snprintf(buf, sizeof(buf), "%d / %d", pickPage + 1, pages);
-        if (int d = ui.selector({800.0f, bottom}, 300.0f, "PAGE", buf); d != 0) pickPage = (pickPage + d + pages) % pages;
+        if (int d = ui.selector({800.0f, below + 40.0f}, 300.0f, "PAGE", buf); d != 0) pickPage = (pickPage + d + pages) % pages;
+        below += 80.0f + kGap;
     }
-    if (ui.button({800.0f, bottom + 86.0f}, {300.0f, 34.0f}, "RETOUR", true, kQuiet) || (ui.in.back && !pickTyping)) {
+    if (ui.button({800.0f, below + 34.0f}, {300.0f, 34.0f}, "RETOUR", true, kQuiet) || (ui.in.back && !pickTyping)) {
         stopTyping();
         go(Screen::Board);
         return;

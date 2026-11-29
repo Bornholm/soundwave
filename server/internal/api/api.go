@@ -80,6 +80,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PATCH /v1/me", s.withPlayer(s.patchMe))
 	mux.HandleFunc("DELETE /v1/me", s.withPlayer(s.deleteMe))
 	mux.HandleFunc("GET /v1/songs", s.listSongs)
+	mux.HandleFunc("POST /v1/songs/stats", s.songStats)
 	mux.HandleFunc("GET /v1/songs/{hash}", s.getSong)
 	mux.HandleFunc("GET /v1/songs/{hash}/partition", s.getPartition)
 	mux.HandleFunc("PUT /v1/songs/{hash}/partition", s.withPlayer(s.putPartition))
@@ -366,9 +367,11 @@ func parseHash(r *http.Request) ([]byte, bool) {
 	return h, err == nil && len(h) == 32
 }
 
-// listSongs liste les morceaux du joueur courus au moins une fois, les plus
-// courus d'abord : ?q= filtre sur le titre, ?limit= (20 au plus) et ?offset=
-// découpent la liste. Les morceaux livrés n'y sont pas, le jeu les connaît.
+// listSongs liste les morceaux du joueur courus au moins une fois : ?q= filtre
+// sur le titre, ?sort= (players, title, duration, recent) et ?order= (asc,
+// desc) les ordonnent, les plus courus d'abord par défaut, ?limit= (20 au
+// plus) et ?offset= découpent la liste. Les morceaux livrés n'y sont pas, le
+// jeu les connaît.
 func (s *Server) listSongs(w http.ResponseWriter, r *http.Request) {
 	v := r.URL.Query()
 	search := strings.TrimSpace(v.Get("q"))
@@ -377,7 +380,9 @@ func (s *Server) listSongs(w http.ResponseWriter, r *http.Request) {
 	}
 	limit := min(max(atoi(v.Get("limit"), 10), 1), 20)
 	offset := max(atoi(v.Get("offset"), 0), 0)
-	songs, total, err := s.Store.Songs(r.Context(), search, limit, offset)
+	sort := store.SongSort(v.Get("sort"))
+	ascending := v.Get("order") == "asc"
+	songs, total, err := s.Store.Songs(r.Context(), search, sort, ascending, limit, offset)
 	if err != nil {
 		internal(w, r, err)
 		return
@@ -391,6 +396,43 @@ func (s *Server) listSongs(w http.ResponseWriter, r *http.Request) {
 		out = append(out, item{Hash: hex.EncodeToString(song.Hash), SongSummary: song})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"songs": out, "total": total})
+}
+
+// songStats rend le nombre de pilotes et la date de la dernière course de
+// morceaux donnés, 200 au plus : {"hashes": ["..."]}. Le jeu s'en sert pour
+// trier les morceaux livrés et les siens.
+func (s *Server) songStats(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Hashes []string `json:"hashes"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body); err != nil || len(body.Hashes) > 200 {
+		fail(w, http.StatusBadRequest, "bad_request", "corps invalide")
+		return
+	}
+	hashes := make([][]byte, 0, len(body.Hashes))
+	for _, h := range body.Hashes {
+		raw, err := hex.DecodeString(h)
+		if err != nil || len(raw) != 32 {
+			fail(w, http.StatusBadRequest, "bad_hash", "empreinte invalide")
+			return
+		}
+		hashes = append(hashes, raw)
+	}
+	stats, err := s.Store.SongStats(r.Context(), hashes)
+	if err != nil {
+		internal(w, r, err)
+		return
+	}
+	type item struct {
+		Hash    string `json:"hash"`
+		Players int    `json:"players"`
+		LastRun int64  `json:"lastRun"`
+	}
+	out := make([]item, 0, len(stats))
+	for _, st := range stats {
+		out = append(out, item{Hash: hex.EncodeToString(st.Hash), Players: st.Players, LastRun: st.LastRun})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"stats": out})
 }
 
 func (s *Server) getSong(w http.ResponseWriter, r *http.Request) {

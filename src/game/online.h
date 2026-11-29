@@ -5,6 +5,7 @@
 #include "game/signin.h"
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -56,7 +57,8 @@ struct SongEntry {
     std::string hash;
     std::string title; // vide : sans titre dans ses étiquettes
     float duration = 0.0f;
-    int players = 0; // pilotes classés, dans la liste publique
+    int players = 0;     // pilotes classés
+    int64_t lastRun = 0; // date de la dernière course, en secondes Unix ; 0 : jamais
     int builtin = -1;
 };
 
@@ -122,8 +124,14 @@ class Online {
 
     // Morceaux du joueur courus au moins une fois, les plus courus d'abord,
     // filtrés sur le titre. Sans compte nécessaire.
-    void requestSongs(const std::string& search, int offset, int limit);
+    // `sort` : "players", "title", "duration" ou "recent".
+    void requestSongs(const std::string& search, const char* sort, bool ascending, int offset, int limit);
     const SongList& songList() const { return songList_; }
+    // Pilotes et dernière course de morceaux donnés (livrés ou du joueur),
+    // pour les trier. Les réponses complètent stats().
+    void requestStats(const std::vector<std::string>& hashes);
+    // Statistiques reçues, par empreinte.
+    const std::map<std::string, SongEntry>& stats() const { return stats_; }
 
     // Morceaux du joueur qu'il a publiés ou dont il a reçu la partition de
     // référence, gardés sur l'appareil, du plus récent au plus ancien.
@@ -179,6 +187,7 @@ class Online {
     AuthConfig authConfig_;
     SongReference reference_;
     SongList songList_;
+    std::map<std::string, SongEntry> stats_;
     int songSerial_ = 0;
     std::vector<SongEntry> mySongs_;
     void saveMySongs() const;
