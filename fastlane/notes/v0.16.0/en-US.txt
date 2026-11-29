@@ -1,0 +1,4 @@
+• Leaderboard: pick the song from a table of every published song, sortable by title, length, number of pilots or last race, with a title search.
+• Built-in, My songs and All tabs.
+• The leaderboard shows ten places per page and opens right on your own place.
+• Redesigned LEADERBOARD screen: a single, easier-to-read table.

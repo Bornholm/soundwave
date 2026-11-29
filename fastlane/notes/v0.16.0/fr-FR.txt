@@ -1,0 +1,4 @@
+• Classement : choisissez le morceau dans une table de tous les morceaux publiés, triable par titre, durée, nombre de pilotes ou dernière course, avec une recherche par titre.
+• Onglets Livrés, Mes morceaux et Tous.
+• Le classement s'affiche par pages de dix et s'ouvre directement sur votre place.
+• Écran CLASSEMENT revu : une table d'un seul tenant, plus lisible.
