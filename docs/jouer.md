@@ -112,6 +112,20 @@ SUIVANT, PRÉCÉDENT et FERMER tournent les pages. Au clavier, Entrée passe à 
 
 Le réglage DIFFICULTÉ, en solo et dans le salon de l'hôte, a trois niveaux. En difficile, les IA lisent la piste de loin et ne ratent pas une occasion d'utiliser un bonus. En normale, elles anticipent un peu moins, ont des moments d'inattention et laissent passer un tiers des occasions. En facile, elles voient les barrières tard, décrochent près d'une seconde sur trois et n'utilisent leurs bonus qu'une fois sur trois.
 
+## Classement en ligne
+
+Le classement en ligne est facultatif : sans compte, le jeu ne change pas.
+
+- **Consulter.** CLASSEMENT, au menu principal, montre les dix meilleurs pilotes d'un morceau, sans compte. On choisit le morceau, la difficulté, le vaisseau (ou tous) et la zone : le monde, un continent, ou le pays du joueur s'il en a déclaré un. Connecté, sa propre place s'affiche sous la liste, même hors des dix premiers.
+- **Se connecter.** OPTIONS, ligne COMPTE, puis SE CONNECTER AVEC GOOGLE. Sur Android, le téléphone propose ses comptes Google ; sur Windows et Linux, le navigateur s'ouvre, puis on revient au jeu. À la première connexion, on choisit un pseudo, unique dans le classement, et si on le souhaite son pays.
+- **Courses classées.** Seules comptent les courses Solo en départ arrêté contre les trois adversaires aux personnalités variées, le réglage par défaut. Le multijoueur, les coupes et le tutoriel ne comptent pas. Chaque joueur garde son meilleur score par morceau, difficulté et vaisseau.
+- **Envoi.** Connecté avec PUBLIER réglé sur « Mes courses », chaque course classée part seule à l'arrivée. Sans compte, l'écran d'arrivée propose PUBLIER CE SCORE EN LIGNE ; le réglage À L'ARRIVÉE de l'écran COMPTE retire cette invitation. Sans réseau, la course attend et part plus tard.
+- **Contrôle.** Le jeu n'envoie pas de score : il envoie le journal de la course, ses commandes image par image, et le serveur la rejoue pour recalculer le score. L'écran d'arrivée donne ensuite la place obtenue.
+- **Ses propres morceaux.** Ils ont aussi leur classement. Le jeu reconnaît un morceau par son empreinte acoustique, quel que soit son encodage, et, si un autre joueur l'a déjà publié, télécharge sa partition : tout le monde court alors sur la même piste. Le titre affiché est celui des étiquettes du fichier, jamais son nom. Le son lui-même ne quitte jamais l'appareil.
+- **Compte.** L'écran COMPTE change le pseudo et le pays, et montre un code de suppression. SUPPRIMER efface le compte et tous ses scores en ligne ; les records et fantômes de l'appareil restent. Sans le jeu, la page [soundwave.dev.lookingfora.name/compte/suppression](https://soundwave.dev.lookingfora.name/compte/suppression) efface le compte avec le pseudo et ce code.
+
+Ce que le serveur garde est décrit dans la [politique de confidentialité](confidentialite.md).
+
 ## Menus et commandes
 
 L'écran **Options** du menu principal règle la langue de l'interface (français, anglais ou espagnol) et le pseudo vu par les autres joueurs, 16 caractères au plus. Par défaut, sur Android comme sur Linux, le jeu suit la langue du système : le choix « Auto » du réglage LANGUE. Une langue non traduite donne l'anglais. Sur un écran tactile, le réglage DIRECTION place les boutons de direction à gauche ou à droite, le bouton de bonus passant de l'autre côté. Le réglage FANTÔME est décrit plus haut. Le pseudo se change aussi dans **Multijoueur**. Ces réglages sont gardés d'un lancement à l'autre.
