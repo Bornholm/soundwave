@@ -4,6 +4,8 @@
 #include "game/music.h"
 #include "gfx/theme.h"
 #include "game/songs.h"
+#include "game/tally.h"
+#include "sim/sha256.h"
 #include "sim/generate.h"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -77,6 +79,7 @@ void Race::initBlank() {
     showGhost = false;
     recording.clear();
     recordGhost = false;
+    replay = {};
     autopilot = true;
     orbit = true;
     showHud = false;
@@ -106,6 +109,7 @@ void Race::init(const RaceConfig& cfg, int local) {
     showGhost = false;
     recording.clear();
     recordGhost = false;
+    replay = {};
     bestTime = 0.0f;
     newBestTime = false;
     accumulator = 0.0f;
@@ -118,6 +122,14 @@ void Race::init(const RaceConfig& cfg, int local) {
     alertWait = 0.0f;
 
     minimap.clear();
+}
+
+std::vector<uint8_t> Race::finishedReplay() const {
+    if (replay.inputs.empty() || !world.vehicles[localIndex].finished) return {};
+    sim::Replay r = replay;
+    const std::vector<unsigned char> packed = music::pack(sim::song(config.track));
+    r.partition = sim::sha256(packed.data(), packed.size());
+    return r.encode();
 }
 
 void Race::spawnFx(const Fx& effect) {
@@ -166,11 +178,6 @@ void Race::react(const sim::World& before) {
             flash = std::max(flash, amount);
         };
 
-        // Relevé du score : chocs encaissés et bonus ramassés par le joueur.
-        if (mine && !now.finished) {
-            if (now.stunTime > was.stunTime + 0.05f) tally.hits++;
-            if (was.item == sim::Item::None && now.item != sim::Item::None) tally.pickups++;
-        }
         // Départ turbo réussi : il part au signal.
         if (before.countdown > 0.0f && world.countdown <= 0.0f && now.startBoost == 1) {
             sound(Sfx::Turbo);
@@ -263,13 +270,27 @@ void Race::update(float dt, const Controls& input) {
     }
     if (rollHold > 0.0f) local.roll = rollWanted;
     rollHold -= dt;
+    // Commande arrondie comme le journal la garde : la course rejouée par le
+    // serveur du classement est exactement celle-ci.
+    local = sim::Replay::quantize(local);
 
     // Une image très longue ne doit pas déclencher une rafale de pas.
     accumulator += std::min(dt, 0.1f);
     while (accumulator >= sim::kFixedDt) {
         float countdownBefore = world.countdown;
-        if (clientTick) clientTick(clientUser, *this, local);
-        else tick(local);
+        if (clientTick) {
+            clientTick(clientUser, *this, local);
+        } else {
+            // Journal de la course solo, jusqu'au pas qui franchit la ligne.
+            if (recordGhost && !world.vehicles[localIndex].finished) {
+                if (replay.inputs.empty()) {
+                    replay.config = config;
+                    replay.localIndex = localIndex;
+                }
+                replay.inputs.push_back(local);
+            }
+            tick(local);
+        }
         accumulator -= sim::kFixedDt;
         react(previous);
         if (recordGhost && !previous.vehicles[localIndex].finished) {
@@ -284,8 +305,7 @@ void Race::update(float dt, const Controls& input) {
         }
         {
             const sim::Vehicle& me = world.vehicles[localIndex];
-            if (world.countdown <= 0.0f && !me.finished)
-                tally.step(sim::kFixedDt, sim::gapOf(world, track, me), me.scraping);
+            tallyTick(tally, previous, world, track, localIndex);
             if (me.finished && !scored) {
                 scored = true;
                 const int rank = sim::rankOf(world, localIndex);

@@ -18,6 +18,13 @@ if(WIN32)
   add_compile_definitions(__USE_MINGW_ANSI_STDIO=1)
 endif()
 
+# Pas de multiplication-addition fusionnée, dans tout le projet : les
+# processeurs ARM la font, pas ceux de nos serveurs, et l'écart s'amplifie au
+# fil d'une course. Sans elle, la simulation et le décompte du score rendent le
+# même résultat au bit près partout, ce qui permet au serveur du classement de
+# rejouer une course faite sur un téléphone.
+add_compile_options(-ffp-contract=off)
+
 include(FetchContent)
 
 # Dépendances épinglées, téléchargées en archives : bien plus rapide qu'un
@@ -181,16 +188,12 @@ set_source_files_properties(${MUSIC_ASM} PROPERTIES OBJECT_DEPENDS "${MUSIC_FILE
 
 # La simulation ne dépend ni de Vulkan ni de SDL : elle se compile et se teste
 # seule.
-add_library(sim STATIC src/sim/track.cpp src/sim/world.cpp src/sim/content.cpp src/sim/session.cpp)
+add_library(sim STATIC src/sim/track.cpp src/sim/world.cpp src/sim/content.cpp src/sim/session.cpp src/sim/replay.cpp)
 target_include_directories(sim PUBLIC src)
 target_link_libraries(sim PUBLIC music)
 target_include_directories(sim SYSTEM PUBLIC ${glm_SOURCE_DIR})
 target_compile_definitions(sim PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS GLM_ENABLE_EXPERIMENTAL)
-# Pas de multiplication-addition fusionnée : les processeurs ARM la font, pas
-# ceux de nos serveurs, et l'écart s'amplifie au fil d'une course. Sans elle, la
-# simulation rend le même résultat au bit près partout, ce qui permet au
-# serveur de rejouer une course faite sur un téléphone.
-target_compile_options(sim PRIVATE -Wall -Wextra -fno-exceptions -fno-rtti -ffp-contract=off)
+target_compile_options(sim PRIVATE -Wall -Wextra -fno-exceptions -fno-rtti)
 set_target_properties(sim PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # Réseau local : ne dépend que de la simulation et des sockets, POSIX ou
@@ -229,8 +232,23 @@ if(NOT ANDROID)
   target_link_libraries(music_tests PRIVATE music music_decode)
   target_compile_definitions(music_tests PRIVATE SOUNDWAVE_TEST_DATA="${CMAKE_SOURCE_DIR}/tests/data")
   add_test(NAME music COMMAND music_tests)
+  # Une course enregistrée doit toujours redonner le même résultat. Si ce test
+  # échoue, un changement modifie l'issue des courses : augmenter
+  # sim::kRulesVersion, puis régénérer tests/data/neon.swrp et son résultat
+  # avec « soundwave --headless --track 0 --replay-out » et build/verify.
+  add_test(NAME replay COMMAND ${CMAKE_COMMAND}
+    "-DEMULATOR=${CMAKE_CROSSCOMPILING_EMULATOR}"
+    -DVERIFY=$<TARGET_FILE:verify>
+    -DREPLAY=${CMAKE_SOURCE_DIR}/tests/data/neon.swrp
+    -DPARTITION=${CMAKE_SOURCE_DIR}/assets/partitions/neon.bin
+    -DEXPECTED=${CMAKE_SOURCE_DIR}/tests/data/neon.verify.json
+    -P ${CMAKE_SOURCE_DIR}/cmake/check-replay.cmake)
   add_executable(analyze tools/analyze.cpp)
   target_link_libraries(analyze PRIVATE music_decode third_party)
+  # Vérificateur du classement en ligne : rejoue une course à partir de son
+  # journal et recalcule son score. Le serveur l'appelle pour chaque envoi.
+  add_executable(verify tools/verify.cpp)
+  target_link_libraries(verify PRIVATE sim)
   add_executable(balance tools/balance.cpp)
   target_link_libraries(balance PRIVATE sim music_decode)
   target_compile_definitions(balance PRIVATE SOUNDWAVE_MUSIC_DIR="${CMAKE_SOURCE_DIR}/assets/music")

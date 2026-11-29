@@ -6,6 +6,8 @@
 #include "game/synth.h"
 #include "gfx/adaptive.h"
 #include "sim/fmath.h"
+#include "sim/replay.h"
+#include "game/tally.h"
 #include "sim/track.h"
 #include "sim/generate.h"
 #include "sim/world.h"
@@ -955,8 +957,76 @@ void testDeterministicTrig() {
     CHECK(std::abs(sim::detSin(1.0f) - std::sin(1.0f)) < 1e-6f);
 }
 
+// Journal d'une course : une course aux commandes pseudo-aléatoires, rejouée
+// depuis son journal encodé, finit exactement pareil, score compris.
+void testReplay() {
+    music::Partition loud = sim::metronome(140.0f, 50.0f);
+    sim::setSong(sim::kCustomTrack, loud);
+    sim::RaceConfig config;
+    config.track = sim::kCustomTrack;
+    config.racerCount = 4;
+    config.difficulty = 1;
+    config.racers[0].ship = 2;
+    config.racers[0].profile = sim::kHuman;
+    for (int i = 1; i < 4; i++) {
+        config.racers[i].ship = i;
+        config.racers[i].profile = i - 1;
+    }
+    struct Run {
+        sim::Session session;
+        game::ScoreTally tally;
+    };
+    auto finish = [&](Run& run, const std::vector<sim::Input>& inputs) {
+        run.session.start(config, 0);
+        for (const sim::Input& in : inputs) {
+            if (run.session.world.vehicles[0].finished) break;
+            run.session.tick(in);
+            game::tallyTick(run.tally, run.session.previous, run.session.world, run.session.track, 0);
+        }
+    };
+    // Commandes du « joueur » : il vise des couloirs au hasard, tire de temps
+    // en temps et tente quelques vrilles.
+    sim::Replay replay;
+    replay.config = config;
+    uint32_t seed = 12345u;
+    auto next = [&] { return (seed = seed * 1664525u + 1013904223u) >> 8; };
+    sim::Input held;
+    for (int t = 0; t < 60 * 120; t++) {
+        if (t % 40 == 0) held.steer = static_cast<float>(static_cast<int>(next() % 201) - 100) / 100.0f;
+        held.use = next() % 90 == 0;
+        held.roll = static_cast<int8_t>(next() % 400 == 0 ? (next() % 2 ? 1 : -1) : 0);
+        replay.inputs.push_back(sim::Replay::quantize(held));
+    }
+    Run first;
+    finish(first, replay.inputs);
+    CHECK(first.session.world.vehicles[0].finished);
+    // Le journal ne garde que les pas joués.
+    const int played = static_cast<int>(first.session.world.tick);
+    replay.inputs.resize(static_cast<size_t>(played));
+
+    const std::vector<uint8_t> bytes = replay.encode();
+    CHECK(bytes.size() < 8000u);
+    sim::Replay back;
+    CHECK(back.decode(bytes.data(), bytes.size()));
+    CHECK(back.inputs.size() == replay.inputs.size());
+    CHECK(back.config.racers[0].ship == 2 && back.config.difficulty == 1);
+    Run second;
+    finish(second, back.inputs);
+    const sim::Vehicle& a = first.session.world.vehicles[0];
+    const sim::Vehicle& b = second.session.world.vehicles[0];
+    CHECK(b.finished && a.finishTime == b.finishTime && a.dist == b.dist);
+    CHECK(first.tally.hits == second.tally.hits && first.tally.pickups == second.tally.pickups &&
+          first.tally.tempo == second.tally.tempo && first.tally.scrape == second.tally.scrape);
+    // Un journal tronqué ou trafiqué est refusé.
+    CHECK(!back.decode(bytes.data(), bytes.size() - 1));
+    std::vector<uint8_t> forged = bytes;
+    forged[48] = 0; // le vaisseau du joueur devient une IA
+    CHECK(!back.decode(forged.data(), forged.size()));
+}
+
 int main() {
     testDeterministicTrig();
+    testReplay();
     testScore();
     testAdaptiveScale();
     testVersions();

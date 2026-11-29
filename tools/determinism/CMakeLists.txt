@@ -20,9 +20,18 @@ FetchContent_MakeAvailable(glm stb)
 
 add_executable(determinism main.cpp
   ${ROOT}/src/sim/track.cpp ${ROOT}/src/sim/world.cpp ${ROOT}/src/sim/content.cpp ${ROOT}/src/sim/session.cpp
-  ${ROOT}/src/music/analysis.cpp ${ROOT}/src/third_party/stb_vorbis.cpp)
+  ${ROOT}/src/sim/replay.cpp ${ROOT}/src/music/analysis.cpp ${ROOT}/src/third_party/stb_vorbis.cpp)
 target_include_directories(determinism PRIVATE ${ROOT}/src)
 target_include_directories(determinism SYSTEM PRIVATE ${glm_SOURCE_DIR} ${stb_SOURCE_DIR})
 target_compile_definitions(determinism PRIVATE GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS GLM_ENABLE_EXPERIMENTAL)
 # Mêmes réglages que la bibliothèque sim du jeu.
 target_compile_options(determinism PRIVATE -ffp-contract=off)
+
+# Le vérificateur du classement, pour comparer aussi le décompte du score.
+add_executable(verify ${ROOT}/tools/verify.cpp
+  ${ROOT}/src/sim/track.cpp ${ROOT}/src/sim/world.cpp ${ROOT}/src/sim/content.cpp ${ROOT}/src/sim/session.cpp
+  ${ROOT}/src/sim/replay.cpp ${ROOT}/src/music/analysis.cpp)
+target_include_directories(verify PRIVATE ${ROOT}/src)
+target_include_directories(verify SYSTEM PRIVATE ${glm_SOURCE_DIR})
+target_compile_definitions(verify PRIVATE GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS GLM_ENABLE_EXPERIMENTAL)
+target_compile_options(verify PRIVATE -ffp-contract=off)

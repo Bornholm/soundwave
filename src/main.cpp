@@ -89,6 +89,7 @@ struct Options {
     std::string screen;  // mode sans fenêtre : écran de menu à capturer
     int ship = -1; // -1 : le vaisseau gardé dans les réglages
     int theme = -1; // thème imposé à la course, pour les captures
+    std::string replayOut; // course scriptée dont le journal est écrit ici
     int hostAuto = 0;    // essais réseau sans interface, voir App
     bool joinAuto = false;
     bool realtime = false; // mode sans fenêtre : cadence réelle, nécessaire au réseau
@@ -142,6 +143,7 @@ Options parseOptions(int argc, char** argv) {
         else if (!std::strcmp(a, "--track")) o.track = std::atoi(value());
         else if (!std::strcmp(a, "--ship")) o.ship = std::atoi(value());
         else if (!std::strcmp(a, "--theme")) o.theme = std::atoi(value());
+        else if (!std::strcmp(a, "--replay-out")) o.replayOut = value();
         else if (!std::strcmp(a, "--race")) o.race = true;
         else if (!std::strcmp(a, "--host-auto")) o.hostAuto = std::atoi(value());
         else if (!std::strcmp(a, "--join-auto")) o.joinAuto = true;
@@ -294,6 +296,29 @@ int runHeadless(const Options& opt) {
         config.racers[0].ship = app.ship;
         config.difficulty = opt.difficulty;
         if (!opt.wav.empty()) app.synth = &synth;
+        if (!opt.replayOut.empty()) {
+            // Course pilotée par des commandes scriptées, comme par un joueur,
+            // jusqu'à l'arrivée ; son journal est écrit pour le vérificateur.
+            app.startQuickRace(config, false);
+            for (int t = 0; t < 60 * 60 * 20 && !race.finished(); t++) {
+                game::Controls c;
+                const float s = static_cast<float>(t) / 60.0f;
+                c.steer = 0.8f * std::sin(s * 0.7f) + 0.3f * std::sin(s * 2.3f);
+                c.pressed[static_cast<int>(game::Button::Use)] = t % 180 < 2;
+                // Un double appui à gauche toutes les dix secondes : une vrille.
+                const int phase = t % 600;
+                c.pressed[static_cast<int>(game::Button::Left)] = phase < 3 || (phase >= 8 && phase < 11);
+                race.update(sim::kFixedDt, c);
+            }
+            const std::vector<uint8_t> bytes = race.finishedReplay();
+            std::FILE* file = std::fopen(opt.replayOut.c_str(), "wb");
+            if (bytes.empty() || !file) fatal("journal de course indisponible");
+            std::fwrite(bytes.data(), 1, bytes.size(), file);
+            std::fclose(file);
+            std::printf("score %d (%c), arrivée %.6f s, %zu octets de journal\n", race.score.total, race.score.grade,
+                        static_cast<double>(race.world.vehicles[race.localIndex].finishTime), bytes.size());
+            return 0;
+        }
         app.startQuickRace(config, true);
         race.pinToSync = opt.sync;
         // Fantôme de la même course sur un autre vaisseau, pour les captures.

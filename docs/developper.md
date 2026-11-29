@@ -28,13 +28,28 @@ Essai d'une coupe entière en réseau, sans interface. Les deux instances encha�
 
 La simulation (`src/sim`) rend le même résultat au bit près sur Linux, Windows et Android, x86 comme ARM : c'est ce qui permet au serveur du classement de rejouer une course faite sur un téléphone. Trois règles le garantissent :
 
-- `sim` est compilé avec `-ffp-contract=off`. Sans cette option, le compilateur ARM fusionne multiplications et additions, pas celui de x86, et l'écart, minuscule au départ, change l'issue d'une course de plusieurs secondes.
+- Tout le projet est compilé avec `-ffp-contract=off`. Sans cette option, le compilateur ARM fusionne multiplications et additions, pas celui de x86, et l'écart, minuscule au départ, change l'issue d'une course de plusieurs secondes.
 - Pas de fonction de la bibliothèque mathématique dans `src/sim`, dont les résultats varient d'une plateforme à l'autre : `detSin` et `detCos` de `sim/fmath.h` remplacent `sin` et `cos`. La racine carrée, exacte par la norme, reste permise.
 - Les tris ont un ordre total : à égalité, `std::sort` ne range pas les éléments de la même façon selon la bibliothèque standard.
 
 L'analyse audio, elle, n'est pas déterministe d'une plateforme à l'autre. Deux appareils ne courent la même piste que s'ils partent de la même partition. C'est pourquoi le jeu embarque les partitions de ses morceaux, calculées une fois sous Linux x86, dans `assets/partitions`. Après une modification de l'analyse, les régénérer avec `tools/partitions.sh` ; la CI vérifie qu'elles sont à jour avec `tools/partitions.sh --check`.
 
-`tools/determinism/check.sh` compile un essai pour x86 et pour ARM, lance la version ARM sous `qemu-aarch64-static`, et compare les empreintes de la piste et d'une course entre IA sur quatre morceaux. Le job `determinism` de la CI le lance à chaque push.
+## Journal de course et vérificateur
+
+Une course solo est enregistrée dans un journal (`sim/replay.h`) : la configuration de la course, l'empreinte SHA-256 de la partition, et les commandes du joueur pas à pas, en plages identiques. Un journal pèse quelques dizaines de kilo-octets. Le jeu arrondit la direction au 1/127 avant chaque pas, comme le journal la garde, pour que la course rejouée soit exactement celle courue. Le décompte du score (`game/tally.h`) est commun au jeu et au vérificateur.
+
+`build/verify course.swrp partition.bin` rejoue la course et écrit son résultat en JSON : temps, place, score et son détail. Le serveur du classement s'en sert pour recalculer chaque score envoyé.
+
+`sim::kRulesVersion` désigne les règles de course. Tout changement qui modifie l'issue d'une course doit l'augmenter : le classement tient un tableau par version. Le test `replay` le rappelle, en rejouant `tests/data/neon.swrp` et en comparant le résultat à `tests/data/neon.verify.json`. Pour régénérer ces deux fichiers :
+
+```sh
+./build/soundwave --headless --track 0 --difficulty 2 --no-audio --replay-out tests/data/neon.swrp
+./build/verify tests/data/neon.swrp assets/partitions/neon.bin > tests/data/neon.verify.json
+```
+
+`--replay-out` fait courir le jeu avec des commandes scriptées, comme un joueur, sans rendu.
+
+`tools/determinism/check.sh` compile un essai pour x86 et pour ARM, lance la version ARM sous `qemu-aarch64-static`, et compare les empreintes de la piste et d'une course entre IA sur quatre morceaux, puis le score rejoué de `tests/data/neon.swrp`. Le job `determinism` de la CI le lance à chaque push.
 
 ```sh
 ANDROID_NDK=~/Android/Sdk/ndk/27.2.12479018 tools/determinism/check.sh

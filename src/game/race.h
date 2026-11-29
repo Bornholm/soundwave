@@ -7,6 +7,7 @@
 #include "game/synth.h"
 #include "game/weather.h"
 #include "gfx/renderer.h"
+#include "sim/replay.h"
 #include "sim/session.h"
 
 namespace game {
@@ -62,7 +63,10 @@ struct Race : sim::Session {
     Ghost ghost;
     bool showGhost = false;
     Ghost recording;
-    bool recordGhost = false;
+    bool recordGhost = false; // course solo du joueur : fantôme et journal
+    sim::Replay replay;       // commandes du joueur, pour le classement en ligne
+    // Journal de la course solo terminée, prêt à envoyer ; vide sinon.
+    std::vector<uint8_t> finishedReplay() const;
     // Renseignés par le jeu à l'arrivée : meilleur temps précédent, 0 s'il
     // n'y en avait pas, et s'il vient d'être battu.
     float bestTime = 0.0f;

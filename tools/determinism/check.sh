@@ -34,4 +34,17 @@ for song in canyon neon fonderie meduse; do
         status=1
     fi
 done
+# Le décompte du score aussi : la course enregistrée des tests, rejouée par
+# le vérificateur du classement sur les deux architectures.
+replay=$root/tests/data/neon.swrp
+partition=$root/assets/partitions/neon.bin
+"$work/x86/verify" "$replay" "$partition" > "$work/verify.x86.txt"
+qemu-aarch64-static "$work/arm/verify" "$replay" "$partition" > "$work/verify.arm.txt"
+if cmp -s "$work/verify.x86.txt" "$work/verify.arm.txt"; then
+    echo "score rejoué : identique"
+else
+    echo "score rejoué : DIFFÉRENT"
+    cat "$work/verify.x86.txt" "$work/verify.arm.txt"
+    status=1
+fi
 exit $status
