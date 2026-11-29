@@ -38,6 +38,10 @@ android {
                 if (System.getenv('SOUNDWAVE_VERSION')) {
                     arguments "-DSOUNDWAVE_VERSION=${System.getenv('SOUNDWAVE_VERSION')}"
                 }
+                // Adresse du serveur du classement, sinon celle de test.
+                if (System.getenv('SOUNDWAVE_SERVER_URL')) {
+                    arguments "-DSOUNDWAVE_SERVER_URL=${System.getenv('SOUNDWAVE_SERVER_URL')}"
+                }
                 if (sdlArchive.exists()) {
                     arguments "-DSOUNDWAVE_SDL_ARCHIVE=${sdlArchive.absolutePath}"
                 }

@@ -228,6 +228,9 @@ if(NOT ANDROID)
   add_executable(sim_tests tests/sim_tests.cpp src/game/synth.cpp)
   target_link_libraries(sim_tests PRIVATE sim)
   add_test(NAME sim COMMAND sim_tests)
+  add_executable(core_tests tests/core_tests.cpp src/core/json.cpp)
+  target_include_directories(core_tests PRIVATE src)
+  add_test(NAME core COMMAND core_tests)
   add_executable(music_tests tests/music_tests.cpp)
   target_link_libraries(music_tests PRIVATE music music_decode)
   target_compile_definitions(music_tests PRIVATE SOUNDWAVE_TEST_DATA="${CMAKE_SOURCE_DIR}/tests/data")
@@ -259,6 +262,8 @@ set(GAME_SOURCES
   src/main.cpp
   src/core/log.cpp
   src/core/update.cpp
+  src/core/http.cpp
+  src/core/json.cpp
   src/gfx/gpu.cpp
   src/gfx/swapchain.cpp
   src/gfx/pipeline.cpp
@@ -327,6 +332,21 @@ endif()
 message(STATUS "Version du jeu : ${GAME_VERSION}")
 set_source_files_properties(src/game/app.cpp PROPERTIES
   COMPILE_DEFINITIONS "SOUNDWAVE_VERSION=\"${GAME_VERSION}\"")
+
+# Adresse du serveur du classement en ligne : -DSOUNDWAVE_SERVER_URL, ou la
+# variable d'environnement du même nom, ou le serveur de test.
+set(SOUNDWAVE_SERVER_URL "" CACHE STRING "Adresse du serveur du classement")
+set(SERVER_URL "${SOUNDWAVE_SERVER_URL}")
+if(SERVER_URL STREQUAL "" AND DEFINED ENV{SOUNDWAVE_SERVER_URL})
+  set(SERVER_URL "$ENV{SOUNDWAVE_SERVER_URL}")
+endif()
+if(SERVER_URL STREQUAL "")
+  set(SERVER_URL "https://soundwave.dev.lookingfora.name")
+endif()
+string(REGEX REPLACE "/+$" "" SERVER_URL "${SERVER_URL}")
+message(STATUS "Serveur du classement : ${SERVER_URL}")
+set_source_files_properties(src/game/online.cpp PROPERTIES
+  COMPILE_DEFINITIONS "SOUNDWAVE_SERVER_URL=\"${SERVER_URL}\"")
 
 add_dependencies(${GAME_TARGET} shaders)
 target_include_directories(${GAME_TARGET} PRIVATE src ${SHADER_OUT_DIR})
