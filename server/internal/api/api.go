@@ -79,6 +79,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/me", s.withPlayer(s.getMe))
 	mux.HandleFunc("PATCH /v1/me", s.withPlayer(s.patchMe))
 	mux.HandleFunc("DELETE /v1/me", s.withPlayer(s.deleteMe))
+	mux.HandleFunc("GET /v1/songs", s.listSongs)
 	mux.HandleFunc("GET /v1/songs/{hash}", s.getSong)
 	mux.HandleFunc("GET /v1/songs/{hash}/partition", s.getPartition)
 	mux.HandleFunc("PUT /v1/songs/{hash}/partition", s.withPlayer(s.putPartition))
@@ -363,6 +364,33 @@ func cleanName(raw string) (string, bool) {
 func parseHash(r *http.Request) ([]byte, bool) {
 	h, err := hex.DecodeString(r.PathValue("hash"))
 	return h, err == nil && len(h) == 32
+}
+
+// listSongs liste les morceaux du joueur courus au moins une fois, les plus
+// courus d'abord : ?q= filtre sur le titre, ?limit= (20 au plus) et ?offset=
+// découpent la liste. Les morceaux livrés n'y sont pas, le jeu les connaît.
+func (s *Server) listSongs(w http.ResponseWriter, r *http.Request) {
+	v := r.URL.Query()
+	search := strings.TrimSpace(v.Get("q"))
+	if utf8.RuneCountInString(search) > 80 {
+		search = string([]rune(search)[:80])
+	}
+	limit := min(max(atoi(v.Get("limit"), 10), 1), 20)
+	offset := max(atoi(v.Get("offset"), 0), 0)
+	songs, total, err := s.Store.Songs(r.Context(), search, limit, offset)
+	if err != nil {
+		internal(w, r, err)
+		return
+	}
+	type item struct {
+		Hash string `json:"hash"`
+		store.SongSummary
+	}
+	out := make([]item, 0, len(songs))
+	for _, song := range songs {
+		out = append(out, item{Hash: hex.EncodeToString(song.Hash), SongSummary: song})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"songs": out, "total": total})
 }
 
 func (s *Server) getSong(w http.ResponseWriter, r *http.Request) {

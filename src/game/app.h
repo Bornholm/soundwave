@@ -21,7 +21,7 @@ struct SDL_Window;
 
 namespace game {
 
-enum class Screen { Main, Options, Keys, Tutorial, Solo, Songs, Cups, CupTable, Multi, Address, Name, Lobby, Race, Account, Board };
+enum class Screen { Main, Options, Keys, Tutorial, Solo, Songs, Cups, CupTable, Multi, Address, Name, Lobby, Race, Account, Board, BoardSongs };
 
 // Une coupe en cours : trois courses, des points selon la place, et le score
 // du joueur cumulé pour la note finale. Le classement est tenu par nom, ce qui
@@ -110,7 +110,19 @@ struct App {
     std::string signInError;
     bool confirmDelete = false;
     Screen accountReturn = Screen::Options;
-    int boardSong = 0, boardDifficulty = 2, boardShip = -1, boardZone = 0;
+    int boardDifficulty = 2, boardShip = -1, boardZone = 0;
+    // Morceau du classement ; empreinte vide : celui choisi dans le jeu.
+    SongEntry boardPick;
+    // Écran de choix du morceau : onglet (livrés, les miens, tous), page,
+    // recherche dans la liste publique.
+    int pickTab = 0, pickPage = 0;
+    char pickSearch[48] = "";
+    bool pickTyping = false;
+    double pickTypedAt = 0.0;
+    std::string pickRequested; // recherche et page déjà demandées
+    void drawBoardSongs();
+    SongEntry currentSong();
+    std::string songName(const SongEntry& song);
     BoardQuery boardQuery;
     bool boardRequested = false;
     std::string boardHashes[sim::kTrackCount];

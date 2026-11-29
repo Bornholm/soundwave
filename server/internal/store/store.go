@@ -244,6 +244,43 @@ func (s *Store) SongsNear(ctx context.Context, duration, tolerance float64, limi
 	return out, rows.Err()
 }
 
+// SongSummary est un morceau du joueur dans la liste publique : ceux qui ont
+// au moins une course classée.
+type SongSummary struct {
+	Hash     []byte  `json:"-"`
+	Title    string  `json:"title"`
+	Duration float64 `json:"duration"`
+	Players  int     `json:"players"` // pilotes classés, joueurs suspendus exclus
+}
+
+// Songs liste les morceaux du joueur courus au moins une fois, les plus
+// courus d'abord. `search` filtre sur le titre, sans tenir compte de la casse
+// des lettres sans accent.
+func (s *Store) Songs(ctx context.Context, search string, limit, offset int) ([]SongSummary, int, error) {
+	pattern := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(search) + "%"
+	const from = ` FROM songs s JOIN runs r ON r.song_hash = s.hash JOIN players p ON p.id = r.player_id
+		WHERE s.builtin IS NULL AND p.banned = 0 AND s.title LIKE ? ESCAPE '\'`
+	var total int
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(DISTINCT s.hash)"+from, pattern).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT s.hash, s.title, s.duration, COUNT(DISTINCT r.player_id) AS players"+from+
+		" GROUP BY s.hash ORDER BY players DESC, s.title COLLATE NOCASE, s.hash LIMIT ? OFFSET ?", pattern, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := []SongSummary{}
+	for rows.Next() {
+		var song SongSummary
+		if err := rows.Scan(&song.Hash, &song.Title, &song.Duration, &song.Players); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, song)
+	}
+	return out, total, rows.Err()
+}
+
 // RenameSong change le titre d'un morceau du joueur (modération).
 func (s *Store) RenameSong(ctx context.Context, hash []byte, title string) error {
 	res, err := s.db.ExecContext(ctx, "UPDATE songs SET title = ? WHERE hash = ? AND builtin IS NULL", title, hash)

@@ -228,6 +228,12 @@ void App::publishLastRun() {
     // Connecté depuis l'écran d'arrivée : le morceau a été chargé sans empreinte.
     if (!lastRun.partition.empty() && lastRun.fingerprint.empty()) lastRun.fingerprint = songs.ensureFingerprint();
     online.submit(lastRun.journal, lastRun.partition, lastRun.title, lastRun.fingerprint);
+    if (!lastRun.partition.empty()) {
+        // Il rejoint « mes morceaux » de l'écran CLASSEMENT.
+        SongEntry mine = currentSong();
+        mine.hash = Online::songHash(lastRun.partition);
+        online.rememberSong(mine);
+    }
     lastRun.sent = true;
 }
 
@@ -271,6 +277,9 @@ bool App::paused() const {
 }
 
 void App::go(Screen next) {
+    // En revenant du choix du morceau, le classement garde ce choix ; venu
+    // d'ailleurs, il montre le morceau choisi dans le jeu.
+    if (next == Screen::Board && screen != Screen::BoardSongs) boardPick = SongEntry{};
     screen = next;
     screenSince = now;
     confirmQuit = false;
@@ -1119,6 +1128,10 @@ void App::drawMenus(glm::vec2) {
     }
     if (screen == Screen::Board) {
         drawBoard();
+        return;
+    }
+    if (screen == Screen::BoardSongs) {
+        drawBoardSongs();
         return;
     }
 

@@ -39,3 +39,64 @@ func TestMigrateFromVersion1(t *testing.T) {
 		t.Fatalf("nouveau joueur : %+v %v", fresh, err)
 	}
 }
+
+// La liste publique des morceaux du joueur : les plus courus d'abord, sans les
+// morceaux livrés, ceux jamais courus, ni les pilotes suspendus.
+func TestSongs(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "songs.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Now()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := s.db.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, name := range []string{"A", "B", "C", "Suspendu"} {
+		exec("INSERT INTO players (id, subject, name, deletion_code, banned, created_at) VALUES (?, ?, ?, 'X', ?, 0)", i+1, "s|"+name, name, name == "Suspendu")
+	}
+	builtin := 0
+	songs := map[string]Song{
+		"pulse":   {Hash: []byte("pulse"), Title: "Slipknot - Pulse of the Maggots", Duration: 259},
+		"cent":    {Hash: []byte("cent"), Title: "Daft Punk - 100% Pulse", Duration: 200},
+		"seul":    {Hash: []byte("seul"), Title: "Personne ne l'a couru", Duration: 180},
+		"suspect": {Hash: []byte("suspect"), Title: "Couru par un suspendu", Duration: 180},
+		"livre":   {Hash: []byte("livre"), Builtin: &builtin, Title: "Néon City", Duration: 120},
+	}
+	for _, song := range songs {
+		if err := s.AddSong(ctx, song, []byte("p"), nil, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(player int, song string, ship int) {
+		exec("INSERT INTO runs (player_id, song_hash, rules, difficulty, ship, score, time, rank, racers, detail, journal, created_at) VALUES (?, ?, 1, 2, ?, 100, 60, 1, 4, '{}', x'00', 0)",
+			player, []byte(song), ship)
+	}
+	run(1, "pulse", 0)
+	run(1, "pulse", 1) // même pilote, autre vaisseau : compté une fois
+	run(2, "pulse", 0)
+	run(3, "cent", 0)
+	run(4, "suspect", 0)
+	run(1, "livre", 0)
+
+	got, total, err := s.Songs(ctx, "", 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 2 || len(got) != 2 || got[0].Title != songs["pulse"].Title || got[0].Players != 2 || got[1].Players != 1 {
+		t.Errorf("liste : %d %+v", total, got)
+	}
+	if got, total, _ := s.Songs(ctx, "pulse", 1, 1); total != 2 || len(got) != 1 || got[0].Title != songs["cent"].Title {
+		t.Errorf("recherche paginée : %d %+v", total, got)
+	}
+	if got, total, _ := s.Songs(ctx, "100%", 10, 0); total != 1 || got[0].Title != songs["cent"].Title {
+		t.Errorf("recherche d'un %% : %d %+v", total, got)
+	}
+	if _, total, _ := s.Songs(ctx, "%", 10, 0); total != 1 {
+		t.Errorf("« %% » pris pour un joker : %d", total)
+	}
+}

@@ -50,6 +50,26 @@ struct BoardView {
     OnlineEntry me;
 };
 
+// Un morceau d'un classement. `builtin` : numéro d'un morceau livré, -1 pour
+// un morceau du joueur.
+struct SongEntry {
+    std::string hash;
+    std::string title; // vide : sans titre dans ses étiquettes
+    float duration = 0.0f;
+    int players = 0; // pilotes classés, dans la liste publique
+    int builtin = -1;
+};
+
+// Une page de la liste publique des morceaux du joueur.
+struct SongList {
+    std::string search;
+    int offset = 0;
+    int total = 0;
+    bool loading = false;
+    bool failed = false;
+    std::vector<SongEntry> songs;
+};
+
 // Ce qu'est devenue la dernière course envoyée.
 struct SubmitStatus {
     // Reference : le morceau du joueur a déjà une partition de référence, que
@@ -100,6 +120,16 @@ class Online {
     void saveProfile(const std::string& name, const std::string& country);
     void deleteAccount();
 
+    // Morceaux du joueur courus au moins une fois, les plus courus d'abord,
+    // filtrés sur le titre. Sans compte nécessaire.
+    void requestSongs(const std::string& search, int offset, int limit);
+    const SongList& songList() const { return songList_; }
+
+    // Morceaux du joueur qu'il a publiés ou dont il a reçu la partition de
+    // référence, gardés sur l'appareil, du plus récent au plus ancien.
+    const std::vector<SongEntry>& mySongs() const { return mySongs_; }
+    void rememberSong(const SongEntry& song);
+
     // Classement, sans compte nécessaire.
     void requestBoard(const BoardQuery& query);
     const BoardView& board() const { return board_; }
@@ -148,6 +178,10 @@ class Online {
     BoardView board_;
     AuthConfig authConfig_;
     SongReference reference_;
+    SongList songList_;
+    int songSerial_ = 0;
+    std::vector<SongEntry> mySongs_;
+    void saveMySongs() const;
     void fetchReference(const std::string& localHash, const core::Json& ref);
     int boardSerial_ = 0;
     SubmitStatus submit_;

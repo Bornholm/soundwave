@@ -345,6 +345,11 @@ int runHeadless(const Options& opt) {
             app.online.requestAuthConfig();
         }
         else if (opt.screen == "classement") app.screen = game::Screen::Board;
+        else if (opt.screen == "choix-classement") {
+            app.screen = game::Screen::BoardSongs;
+            app.pickTab = 2;
+            app.ui.focus = 2;
+        }
         else if (opt.screen == "tutoriel") app.openTutorial(opt.page);
         else if (opt.screen == "clavier") app.screen = game::Screen::Keys;
         else if (opt.screen == "morceaux") app.screen = game::Screen::Songs;

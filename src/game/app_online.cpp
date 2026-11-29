@@ -120,7 +120,10 @@ void App::updateReference() {
     const Online::SongReference& ref = online.reference();
     if (ref.state == Online::SongReference::Ready && ref.localHash == customLocalHash && !songs.reference &&
         screen != Screen::Race && net.role == net::Role::Off) {
-        if (songs.applyReference(ref.partition, ref.title) && track == sim::kCustomTrack) startAttract();
+        if (songs.applyReference(ref.partition, ref.title)) {
+            online.rememberSong(currentSong());
+            if (track == sim::kCustomTrack) startAttract();
+        }
     }
 }
 
@@ -265,23 +268,177 @@ std::string App::boardSongHash(int song) {
     return Online::songHash(music::pack(sim::song(sim::kCustomTrack)));
 }
 
+// Le morceau choisi dans le jeu, tel que le classement le désigne.
+SongEntry App::currentSong() {
+    SongEntry e;
+    if (track < sim::kTrackCount) {
+        e.builtin = track;
+        e.hash = boardSongHash(track);
+        return e;
+    }
+    e.hash = boardSongHash(sim::kCustomTrack);
+    // Le titre que garde le serveur, sinon celui des étiquettes, sinon le
+    // nom affiché dans le jeu, qui ne part pas vers le serveur.
+    e.title = songs.reference && !songs.referenceTitle.empty() ? songs.referenceTitle
+              : !songs.loadedTitle.empty()                     ? songs.loadedTitle
+                                                               : sim::trackInfo(sim::kCustomTrack).name;
+    e.duration = songs.loadedDuration;
+    return e;
+}
+
+std::string App::songName(const SongEntry& song) {
+    if (song.builtin >= 0) return tr(sim::trackInfo(song.builtin).name);
+    if (!song.title.empty()) return song.title;
+    char buf[64];
+    const int seconds = static_cast<int>(song.duration);
+    std::snprintf(buf, sizeof(buf), tr("Morceau sans titre, %d:%02d"), seconds / 60, seconds % 60);
+    return buf;
+}
+
+// Choix du morceau d'un classement : les morceaux livrés, ceux du joueur, et
+// la liste publique de tous les morceaux publiés, avec une recherche.
+void App::drawBoardSongs() {
+    char buf[160];
+    ui.title({800.0f, 80.0f}, "CHOISIR UN MORCEAU", 52.0f);
+    static const char* const kTabs[] = {"LIVRÉS", "MES MORCEAUX", "TOUS"};
+    auto stopTyping = [&] {
+        if (pickTyping && window) SDL_StopTextInput(window);
+        pickTyping = false;
+    };
+    for (int i = 0; i < 3; i++) {
+        if (ui.button({430.0f + 370.0f * static_cast<float>(i), 160.0f}, {175.0f, 32.0f}, kTabs[i], true, i == pickTab ? kYellow : kCyan) &&
+            i != pickTab) {
+            pickTab = i;
+            pickPage = 0;
+            stopTyping();
+            ui.focus = i;
+        }
+    }
+
+    // Recherche, dans la liste publique seulement.
+    float top = 240.0f;
+    int rows = 8;
+    if (pickTab == 2) {
+        if (pickTyping) {
+            size_t len = std::strlen(pickSearch);
+            const size_t before = len;
+            for (const char* p = ui.in.text; *p;) {
+                const unsigned char c = static_cast<unsigned char>(*p);
+                const int bytes = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : 4;
+                if ((bytes > 1 || c >= 32) && len + static_cast<size_t>(bytes) < sizeof(pickSearch)) {
+                    std::memcpy(pickSearch + len, p, static_cast<size_t>(bytes));
+                    len += static_cast<size_t>(bytes);
+                    pickSearch[len] = '\0';
+                }
+                for (int i = 0; i < bytes && *p; i++) p++;
+            }
+            if (ui.in.backspace && len > 0) {
+                do len--;
+                while (len > 0 && (static_cast<unsigned char>(pickSearch[len]) & 0xC0) == 0x80);
+                pickSearch[len] = '\0';
+            }
+            if (len != before || ui.in.backspace) {
+                pickTypedAt = now;
+                pickPage = 0;
+            }
+        }
+        const bool blink = pickTyping && static_cast<int>(now * 2.0) % 2 == 0;
+        std::snprintf(buf, sizeof(buf), "%s%s", pickSearch, blink ? "_" : "");
+        if (ui.link({800.0f, top}, 500.0f, "RECHERCHE", buf[0] ? buf : tr("Toucher pour chercher"))) {
+            if (pickTyping) {
+                stopTyping();
+            } else {
+                pickTyping = true;
+                if (window) SDL_StartTextInput(window);
+            }
+        }
+        if (pickTyping && ui.in.accept) stopTyping();
+        top += 66.0f;
+        rows = 7;
+    }
+
+    // Les morceaux de l'onglet, page par page.
+    std::vector<SongEntry> list;
+    int total = 0;
+    const char* empty = nullptr;
+    if (pickTab == 0) {
+        for (int i = 0; i < sim::kTrackCount; i++) {
+            SongEntry e;
+            e.builtin = i;
+            e.hash = boardSongHash(i);
+            list.push_back(e);
+        }
+        total = static_cast<int>(list.size());
+    } else if (pickTab == 1) {
+        // Le morceau chargé d'abord, puis ceux publiés ou reconnus.
+        if (track == sim::kCustomTrack) list.push_back(currentSong());
+        for (const SongEntry& e : online.mySongs())
+            if (list.empty() || e.hash != list.front().hash) list.push_back(e);
+        total = static_cast<int>(list.size());
+        empty = "Vos morceaux publiés apparaîtront ici";
+    } else {
+        // La liste publique vient du serveur, une page à la fois, après une
+        // courte pause dans la frappe.
+        const std::string key = std::string(pickSearch) + "|" + std::to_string(pickPage);
+        if (key != pickRequested && now - pickTypedAt > 0.4) {
+            pickRequested = key;
+            online.requestSongs(pickSearch, pickPage * rows, rows);
+        }
+        const SongList& l = online.songList();
+        list = l.songs;
+        total = l.total;
+        empty = l.loading ? "Chargement..." : l.failed ? "Liste injoignable" : "Aucun morceau trouvé";
+    }
+    const int pages = std::max(1, (total + rows - 1) / rows);
+    pickPage = std::clamp(pickPage, 0, pages - 1);
+    const size_t first = pickTab == 2 ? 0 : static_cast<size_t>(pickPage * rows);
+    const vec2 rowHalf{520.0f, 26.0f};
+    for (int i = 0; i < rows && first + static_cast<size_t>(i) < list.size(); i++) {
+        const SongEntry& e = list[first + static_cast<size_t>(i)];
+        const vec2 at{800.0f, top + 62.0f * static_cast<float>(i)};
+        const bool current = e.hash == boardPick.hash;
+        if (ui.button(at, rowHalf, clip(songName(e).c_str(), 40).c_str(), true, current ? kYellow : kCyan)) {
+            stopTyping();
+            boardPick = e;
+            go(Screen::Board);
+            return;
+        }
+        if (e.players > 0) {
+            std::snprintf(buf, sizeof(buf), tr(e.players == 1 ? "%d pilote" : "%d pilotes"), e.players);
+            ui.text(at + vec2(rowHalf.x - 18.0f, 8.0f), buf, 18.0f, kDim, Align::Right);
+        }
+    }
+    if (list.empty() && empty) ui.text({800.0f, top + 40.0f}, empty, 22.0f, kQuiet);
+
+    const float bottom = top + 62.0f * static_cast<float>(rows) + 10.0f;
+    if (pages > 1) {
+        std::snprintf(buf, sizeof(buf), "%d / %d", pickPage + 1, pages);
+        if (int d = ui.selector({800.0f, bottom}, 300.0f, "PAGE", buf); d != 0) pickPage = (pickPage + d + pages) % pages;
+    }
+    if (ui.button({800.0f, bottom + 86.0f}, {300.0f, 34.0f}, "RETOUR", true, kQuiet) || (ui.in.back && !pickTyping)) {
+        stopTyping();
+        go(Screen::Board);
+        return;
+    }
+    if (ui.in.back && pickTyping) stopTyping();
+}
+
 void App::drawBoard() {
     char buf[160];
     ui.title({800.0f, 80.0f}, "CLASSEMENT", 56.0f);
-    // Morceaux : ceux du jeu, puis le morceau perso chargé s'il y en a un.
-    const bool custom = !songs.loadedPath.empty();
-    const int songCount = sim::kTrackCount + (custom ? 1 : 0);
-    // À l'ouverture : le morceau choisi dans le jeu.
-    if (!boardRequested) boardSong = track < sim::kTrackCount ? track : sim::kTrackCount;
-    boardSong = std::clamp(boardSong, 0, songCount - 1);
     const float left = 420.0f, right = 1180.0f, half = 330.0f;
     float y = 170.0f;
-    // Morceau du joueur : le titre que garde le serveur, s'il en a un.
-    const char* songName = boardSong < sim::kTrackCount                     ? tr(sim::trackInfo(boardSong).name)
-                           : songs.reference && !songs.referenceTitle.empty() ? songs.referenceTitle.c_str()
-                                                                            : sim::trackInfo(sim::kCustomTrack).name;
-    if (int d = ui.selector({left, y}, half, "MORCEAU", clip(songName, 18).c_str()); d != 0)
-        boardSong = (boardSong + d + songCount) % songCount;
+    // À l'ouverture : le morceau choisi dans le jeu. La ligne MORCEAU ouvre
+    // l'écran de choix, avec la liste de tous les morceaux publiés.
+    if (boardPick.hash.empty()) boardPick = currentSong();
+    if (ui.link({left, y}, half, "MORCEAU", clip(songName(boardPick).c_str(), 18).c_str())) {
+        pickTab = boardPick.builtin >= 0 ? 0 : 1;
+        pickPage = 0;
+        pickTyping = false;
+        go(Screen::BoardSongs);
+        ui.focus = pickTab; // le clavier part de l'onglet ouvert
+        return;
+    }
     static const char* const kLevels[] = {"Facile", "Normale", "Difficile"};
     if (int d = ui.selector({right, y}, half, "DIFFICULTÉ", kLevels[boardDifficulty]); d != 0)
         boardDifficulty = (boardDifficulty + d + 3) % 3;
@@ -296,7 +453,7 @@ void App::drawBoard() {
     if (int d = ui.selector({right, y}, half, "ZONE", zoneName); d != 0) boardZone = (boardZone + d + zoneCount) % zoneCount;
 
     BoardQuery q;
-    q.song = boardSongHash(boardSong);
+    q.song = boardPick.hash;
     q.difficulty = boardDifficulty;
     q.ship = boardShip;
     if (boardZone > 0 && boardZone <= kContinentCount) q.continent = kContinents[boardZone - 1].code;

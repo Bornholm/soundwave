@@ -120,6 +120,15 @@ void Online::init() {
     if (!pref) return;
     dir_ = pref;
     SDL_free(pref);
+    const std::vector<uint8_t> known = loadFile(dir_ + "songs.json");
+    const core::Json list = core::Json::parse(std::string(known.begin(), known.end()));
+    for (size_t i = 0; i < list.size(); i++) {
+        SongEntry e;
+        e.hash = list[i]["hash"].asString();
+        e.title = list[i]["title"].asString();
+        e.duration = static_cast<float>(list[i]["duration"].asNumber());
+        if (e.hash.size() == 64) mySongs_.push_back(std::move(e));
+    }
     const std::vector<uint8_t> saved = loadFile(dir_ + "online.json");
     bool ok = false;
     const core::Json j = core::Json::parse(std::string(saved.begin(), saved.end()), &ok);
@@ -326,6 +335,64 @@ void Online::requestBoard(const BoardQuery& query) {
             board_.me = readEntry(j["me"]);
         }
     });
+}
+
+// --- Morceaux du joueur
+
+void Online::requestSongs(const std::string& search, int offset, int limit) {
+    songList_ = SongList{};
+    songList_.search = search;
+    songList_.offset = offset;
+    songList_.loading = true;
+    const int serial = ++songSerial_;
+    const std::string path = "/v1/songs?q=" + urlEncode(search) + "&offset=" + std::to_string(offset) + "&limit=" + std::to_string(limit);
+    http_.send(request("GET", path), [this, serial](const core::HttpResponse& res) {
+        if (serial != songSerial_) return; // une recherche plus récente l'a remplacée
+        songList_.loading = false;
+        bool ok = false;
+        const core::Json j = core::Json::parse(res.text(), &ok);
+        if (!res.ok() || !ok) {
+            songList_.failed = true;
+            return;
+        }
+        songList_.total = j["total"].asInt();
+        const core::Json& songs = j["songs"];
+        for (size_t i = 0; i < songs.size(); i++) {
+            SongEntry e;
+            e.hash = songs[i]["hash"].asString();
+            e.title = songs[i]["title"].asString();
+            e.duration = static_cast<float>(songs[i]["duration"].asNumber());
+            e.players = songs[i]["players"].asInt();
+            if (e.hash.size() == 64) songList_.songs.push_back(std::move(e));
+        }
+    });
+}
+
+void Online::rememberSong(const SongEntry& song) {
+    if (song.hash.size() != 64 || song.builtin >= 0) return;
+    for (size_t i = 0; i < mySongs_.size(); i++)
+        if (mySongs_[i].hash == song.hash) {
+            mySongs_.erase(mySongs_.begin() + static_cast<long>(i));
+            break;
+        }
+    SongEntry kept = song;
+    kept.players = 0;
+    mySongs_.insert(mySongs_.begin(), kept);
+    constexpr size_t kMaxSongs = 200;
+    if (mySongs_.size() > kMaxSongs) mySongs_.resize(kMaxSongs);
+    saveMySongs();
+}
+
+void Online::saveMySongs() const {
+    if (dir_.empty()) return;
+    std::string json = "[";
+    for (size_t i = 0; i < mySongs_.size(); i++) {
+        const SongEntry& e = mySongs_[i];
+        json += (i ? ",{" : "{") + std::string("\"hash\":") + core::Json::quote(e.hash) + ",\"title\":" + core::Json::quote(e.title) +
+                ",\"duration\":" + std::to_string(e.duration) + "}";
+    }
+    json += "]";
+    saveFile(dir_ + "songs.json", json.data(), json.size());
 }
 
 // --- Courses
