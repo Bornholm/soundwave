@@ -1,0 +1,12 @@
+# Construction de l'image du serveur (server/misc/docker/Dockerfile) : seules
+# les sources comptent.
+.git
+build
+build-*
+out
+android
+.cache
+core.*
+server/bin
+server/*.sqlite*
+server/.env

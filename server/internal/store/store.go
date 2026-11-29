@@ -1,0 +1,356 @@
+// Package store garde les joueurs, les morceaux et les courses dans SQLite.
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"embed"
+	"errors"
+	"fmt"
+	"math/big"
+	"sort"
+	"strings"
+	"time"
+
+	_ "github.com/ncruces/go-sqlite3/driver"
+	_ "github.com/ncruces/go-sqlite3/embed"
+)
+
+//go:embed migrations/*.sql
+var migrations embed.FS
+
+var (
+	ErrNotFound  = errors.New("introuvable")
+	ErrNameTaken = errors.New("pseudo déjà pris")
+)
+
+type Store struct {
+	db *sql.DB
+}
+
+// Open ouvre la base et applique les migrations qui manquent.
+func Open(ctx context.Context, path string) (*Store, error) {
+	dsn := "file:" + path + "?_pragma=busy_timeout(10000)&_pragma=journal_mode(wal)&_pragma=foreign_keys(1)&_pragma=synchronous(normal)"
+	db, err := sql.Open("sqlite3", dsn)
+	if err != nil {
+		return nil, err
+	}
+	s := &Store{db: db}
+	if err := s.migrate(ctx); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) migrate(ctx context.Context) error {
+	entries, err := migrations.ReadDir("migrations")
+	if err != nil {
+		return err
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	sort.Strings(names)
+	var version int
+	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	for i := version; i < len(names); i++ {
+		script, err := migrations.ReadFile("migrations/" + names[i])
+		if err != nil {
+			return err
+		}
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, string(script)); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("migration %s : %w", names[i], err)
+		}
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", i+1)); err != nil {
+			tx.Rollback()
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Player est un joueur, tel que le jeu le voit.
+type Player struct {
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	Country   string `json:"country"`
+	Continent string `json:"continent"`
+	Banned    bool   `json:"-"`
+}
+
+const playerColumns = "id, name, country, continent, banned"
+
+func scanPlayer(row interface{ Scan(...any) error }) (Player, error) {
+	var p Player
+	err := row.Scan(&p.ID, &p.Name, &p.Country, &p.Continent, &p.Banned)
+	if errors.Is(err, sql.ErrNoRows) {
+		return p, ErrNotFound
+	}
+	return p, err
+}
+
+// PlayerForSubject renvoie le joueur d'un compte Google, créé au besoin avec
+// un pseudo provisoire.
+func (s *Store) PlayerForSubject(ctx context.Context, subject string, now time.Time) (Player, error) {
+	p, err := scanPlayer(s.db.QueryRowContext(ctx, "SELECT "+playerColumns+" FROM players WHERE google_sub = ?", subject))
+	if !errors.Is(err, ErrNotFound) {
+		return p, err
+	}
+	for attempt := 0; attempt < 10; attempt++ {
+		n, _ := rand.Int(rand.Reader, big.NewInt(9000))
+		name := fmt.Sprintf("Pilote%d", 1000+n.Int64())
+		_, err := s.db.ExecContext(ctx, "INSERT INTO players (google_sub, name, created_at) VALUES (?, ?, ?)", subject, name, now.Unix())
+		if err == nil {
+			return scanPlayer(s.db.QueryRowContext(ctx, "SELECT "+playerColumns+" FROM players WHERE google_sub = ?", subject))
+		}
+		if !isUnique(err) {
+			return Player{}, err
+		}
+	}
+	return Player{}, errors.New("aucun pseudo provisoire libre")
+}
+
+func (s *Store) Player(ctx context.Context, id int64) (Player, error) {
+	return scanPlayer(s.db.QueryRowContext(ctx, "SELECT "+playerColumns+" FROM players WHERE id = ?", id))
+}
+
+// UpdatePlayer change le pseudo et le pays d'un joueur.
+func (s *Store) UpdatePlayer(ctx context.Context, id int64, name, country, continent string) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE players SET name = ?, country = ?, continent = ? WHERE id = ?", name, country, continent, id)
+	if isUnique(err) {
+		return ErrNameTaken
+	}
+	return err
+}
+
+// DeletePlayer efface un joueur, ses sessions et ses courses.
+func (s *Store) DeletePlayer(ctx context.Context, id int64) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM players WHERE id = ?", id)
+	return err
+}
+
+func (s *Store) SetBanned(ctx context.Context, id int64, banned bool) error {
+	res, err := s.db.ExecContext(ctx, "UPDATE players SET banned = ? WHERE id = ?", banned, id)
+	return mustAffect(res, err)
+}
+
+func (s *Store) CreateSession(ctx context.Context, playerID int64, tokenHash []byte, expires time.Time) error {
+	_, err := s.db.ExecContext(ctx, "INSERT INTO sessions (token_hash, player_id, expires_at) VALUES (?, ?, ?)", tokenHash, playerID, expires.Unix())
+	return err
+}
+
+// PlayerForSession renvoie le joueur d'une session encore valable.
+func (s *Store) PlayerForSession(ctx context.Context, tokenHash []byte, now time.Time) (Player, error) {
+	return scanPlayer(s.db.QueryRowContext(ctx, "SELECT p.id, p.name, p.country, p.continent, p.banned FROM sessions s JOIN players p ON p.id = s.player_id WHERE s.token_hash = ? AND s.expires_at > ?", tokenHash, now.Unix()))
+}
+
+func (s *Store) PurgeSessions(ctx context.Context, now time.Time) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM sessions WHERE expires_at <= ?", now.Unix())
+	return err
+}
+
+// Song est un morceau connu du serveur.
+type Song struct {
+	Hash     []byte  `json:"-"`
+	Builtin  *int    `json:"builtin,omitempty"`
+	Title    string  `json:"title"`
+	Duration float64 `json:"duration"`
+}
+
+func (s *Store) Song(ctx context.Context, hash []byte) (Song, error) {
+	var song Song
+	var builtin sql.NullInt64
+	err := s.db.QueryRowContext(ctx, "SELECT hash, builtin, title, duration FROM songs WHERE hash = ?", hash).Scan(&song.Hash, &builtin, &song.Title, &song.Duration)
+	if errors.Is(err, sql.ErrNoRows) {
+		return song, ErrNotFound
+	}
+	if builtin.Valid {
+		b := int(builtin.Int64)
+		song.Builtin = &b
+	}
+	return song, err
+}
+
+func (s *Store) Partition(ctx context.Context, hash []byte) ([]byte, error) {
+	var p []byte
+	err := s.db.QueryRowContext(ctx, "SELECT partition FROM songs WHERE hash = ?", hash).Scan(&p)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return p, err
+}
+
+// AddSong enregistre un morceau, sans rien changer s'il est déjà connu.
+func (s *Store) AddSong(ctx context.Context, song Song, partition []byte, createdBy *int64, now time.Time) error {
+	_, err := s.db.ExecContext(ctx, "INSERT INTO songs (hash, builtin, title, duration, partition, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (hash) DO NOTHING",
+		song.Hash, song.Builtin, song.Title, song.Duration, partition, createdBy, now.Unix())
+	return err
+}
+
+// Run est une course vérifiée.
+type Run struct {
+	PlayerID   int64
+	SongHash   []byte
+	Rules      int
+	Difficulty int
+	Ship       int
+	Score      int
+	Time       float64
+	Rank       int
+	Racers     int
+	Detail     string
+	Journal    []byte
+	Platform   string
+	Version    string
+}
+
+// SubmitRun garde la course si elle bat la meilleure du joueur pour ce
+// classement : meilleur score, ou même score en moins de temps.
+func (s *Store) SubmitRun(ctx context.Context, r Run, now time.Time) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `INSERT INTO runs (player_id, song_hash, rules, difficulty, ship, score, time, rank, racers, detail, journal, platform, version, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (player_id, song_hash, rules, difficulty, ship) DO UPDATE SET
+    score = excluded.score, time = excluded.time, rank = excluded.rank, racers = excluded.racers,
+    detail = excluded.detail, journal = excluded.journal, platform = excluded.platform,
+    version = excluded.version, created_at = excluded.created_at
+WHERE excluded.score > runs.score OR (excluded.score = runs.score AND excluded.time < runs.time)`,
+		r.PlayerID, r.SongHash, r.Rules, r.Difficulty, r.Ship, r.Score, r.Time, r.Rank, r.Racers, r.Detail, r.Journal, r.Platform, r.Version, now.Unix())
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+func (s *Store) DeleteRun(ctx context.Context, id int64) error {
+	res, err := s.db.ExecContext(ctx, "DELETE FROM runs WHERE id = ?", id)
+	return mustAffect(res, err)
+}
+
+// BoardQuery choisit un classement. Ship à -1 : tous vaisseaux confondus,
+// chaque joueur avec sa meilleure course. Country ou Continent restreignent
+// aux joueurs qui l'ont déclaré.
+type BoardQuery struct {
+	SongHash   []byte
+	Rules      int
+	Difficulty int
+	Ship       int
+	Country    string
+	Continent  string
+	Limit      int
+	Offset     int
+}
+
+type Entry struct {
+	Position int     `json:"position"`
+	RunID    int64   `json:"run"`
+	PlayerID int64   `json:"player"`
+	Name     string  `json:"name"`
+	Country  string  `json:"country"`
+	Ship     int     `json:"ship"`
+	Score    int     `json:"score"`
+	Time     float64 `json:"time"`
+	Date     int64   `json:"date"`
+}
+
+func (q BoardQuery) ranked() (string, []any) {
+	where := []string{"r.song_hash = ?", "r.rules = ?", "r.difficulty = ?", "p.banned = 0"}
+	args := []any{q.SongHash, q.Rules, q.Difficulty}
+	if q.Ship >= 0 {
+		where = append(where, "r.ship = ?")
+		args = append(args, q.Ship)
+	}
+	if q.Country != "" {
+		where = append(where, "p.country = ?")
+		args = append(args, q.Country)
+	} else if q.Continent != "" {
+		where = append(where, "p.continent = ?")
+		args = append(args, q.Continent)
+	}
+	query := `WITH best AS (
+    SELECT r.id, r.player_id, p.name, p.country, r.ship, r.score, r.time, r.created_at,
+        ROW_NUMBER() OVER (PARTITION BY r.player_id ORDER BY r.score DESC, r.time ASC, r.created_at ASC) AS n
+    FROM runs r JOIN players p ON p.id = r.player_id
+    WHERE ` + strings.Join(where, " AND ") + `
+), ranked AS (
+    SELECT *, ROW_NUMBER() OVER (ORDER BY score DESC, time ASC, created_at ASC) AS position FROM best WHERE n = 1
+)
+SELECT position, id, player_id, name, country, ship, score, time, created_at FROM ranked`
+	return query, args
+}
+
+func scanEntries(rows *sql.Rows) ([]Entry, error) {
+	defer rows.Close()
+	entries := []Entry{}
+	for rows.Next() {
+		var e Entry
+		if err := rows.Scan(&e.Position, &e.RunID, &e.PlayerID, &e.Name, &e.Country, &e.Ship, &e.Score, &e.Time, &e.Date); err != nil {
+			return nil, err
+		}
+		entries = append(entries, e)
+	}
+	return entries, rows.Err()
+}
+
+// Board renvoie une page d'un classement.
+func (s *Store) Board(ctx context.Context, q BoardQuery) ([]Entry, error) {
+	query, args := q.ranked()
+	rows, err := s.db.QueryContext(ctx, query+" ORDER BY position LIMIT ? OFFSET ?", append(args, q.Limit, q.Offset)...)
+	if err != nil {
+		return nil, err
+	}
+	return scanEntries(rows)
+}
+
+// BoardEntry renvoie la place d'un joueur dans un classement.
+func (s *Store) BoardEntry(ctx context.Context, q BoardQuery, playerID int64) (Entry, error) {
+	query, args := q.ranked()
+	rows, err := s.db.QueryContext(ctx, query+" WHERE player_id = ?", append(args, playerID)...)
+	if err != nil {
+		return Entry{}, err
+	}
+	entries, err := scanEntries(rows)
+	if err != nil {
+		return Entry{}, err
+	}
+	if len(entries) == 0 {
+		return Entry{}, ErrNotFound
+	}
+	return entries[0], nil
+}
+
+func (s *Store) AddDeletionRequest(ctx context.Context, name, contact string, now time.Time) error {
+	_, err := s.db.ExecContext(ctx, "INSERT INTO deletion_requests (name, contact, created_at) VALUES (?, ?, ?)", name, contact, now.Unix())
+	return err
+}
+
+func isUnique(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
+}
+
+func mustAffect(res sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

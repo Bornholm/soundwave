@@ -1,0 +1,539 @@
+// Package api sert l'API du classement en ligne.
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/bornholm/soundwave/server/internal/auth"
+	"github.com/bornholm/soundwave/server/internal/geo"
+	"github.com/bornholm/soundwave/server/internal/replay"
+	"github.com/bornholm/soundwave/server/internal/store"
+	"github.com/bornholm/soundwave/server/internal/verify"
+)
+
+const (
+	sessionLifetime = 180 * 24 * time.Hour
+	maxJournal      = 512 << 10
+	maxPartition    = 4 << 20
+	maxBoardPage    = 100
+)
+
+// Replayer rejoue une course et contrôle une partition : le vérificateur C++.
+type Replayer interface {
+	Replay(ctx context.Context, journal, partition []byte) (verify.Result, error)
+	Partition(ctx context.Context, partition []byte) (verify.PartitionInfo, error)
+}
+
+type Server struct {
+	Store      *store.Store
+	Auth       auth.Verifier
+	Replayer   Replayer
+	AdminToken string
+	Now        func() time.Time
+
+	limits limiter
+}
+
+func (s *Server) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
+	mux.HandleFunc("POST /v1/auth/google", s.authGoogle)
+	mux.HandleFunc("GET /v1/me", s.withPlayer(s.getMe))
+	mux.HandleFunc("PATCH /v1/me", s.withPlayer(s.patchMe))
+	mux.HandleFunc("DELETE /v1/me", s.withPlayer(s.deleteMe))
+	mux.HandleFunc("GET /v1/songs/{hash}", s.getSong)
+	mux.HandleFunc("GET /v1/songs/{hash}/partition", s.getPartition)
+	mux.HandleFunc("PUT /v1/songs/{hash}/partition", s.withPlayer(s.putPartition))
+	mux.HandleFunc("POST /v1/runs", s.withPlayer(s.postRun))
+	mux.HandleFunc("GET /v1/boards/{hash}", s.getBoard)
+	mux.HandleFunc("DELETE /v1/admin/runs/{id}", s.withAdmin(s.adminDeleteRun))
+	mux.HandleFunc("POST /v1/admin/players/{id}/ban", s.withAdmin(s.adminBan))
+	mux.HandleFunc("GET /compte/suppression", s.deletionPage)
+	mux.HandleFunc("POST /compte/suppression", s.deletionRequest)
+	return mux
+}
+
+// --- Réponses
+
+type apiError struct {
+	Error string `json:"error"`
+	Code  string `json:"code"`
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+
+func fail(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, apiError{Error: message, Code: code})
+}
+
+func internal(w http.ResponseWriter, r *http.Request, err error) {
+	slog.ErrorContext(r.Context(), "erreur interne", slog.String("path", r.URL.Path), slog.Any("error", err))
+	fail(w, http.StatusInternalServerError, "internal", "erreur interne")
+}
+
+// --- Authentification
+
+func (s *Server) authGoogle(w http.ResponseWriter, r *http.Request) {
+	if !s.limits.allow("auth:"+clientIP(r), 20, time.Minute, s.now()) {
+		fail(w, http.StatusTooManyRequests, "rate_limited", "trop de tentatives")
+		return
+	}
+	var body struct {
+		IDToken string `json:"idToken"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil || body.IDToken == "" {
+		fail(w, http.StatusBadRequest, "bad_request", "jeton attendu")
+		return
+	}
+	identity, err := s.Auth.Verify(r.Context(), body.IDToken)
+	if err != nil {
+		if errors.Is(err, auth.ErrInvalidToken) {
+			fail(w, http.StatusUnauthorized, "invalid_token", "jeton Google refusé")
+			return
+		}
+		internal(w, r, err)
+		return
+	}
+	player, err := s.Store.PlayerForSubject(r.Context(), identity.Subject, s.now())
+	if err != nil {
+		internal(w, r, err)
+		return
+	}
+	if player.Banned {
+		fail(w, http.StatusForbidden, "banned", "compte suspendu")
+		return
+	}
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		internal(w, r, err)
+		return
+	}
+	token := base64.RawURLEncoding.EncodeToString(raw)
+	expires := s.now().Add(sessionLifetime)
+	if err := s.Store.CreateSession(r.Context(), player.ID, hashToken(token), expires); err != nil {
+		internal(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"token": token, "expires": expires.Unix(), "player": player})
+}
+
+func hashToken(token string) []byte {
+	sum := sha256.Sum256([]byte(token))
+	return sum[:]
+}
+
+func (s *Server) sessionPlayer(r *http.Request) (store.Player, bool) {
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || token == "" {
+		return store.Player{}, false
+	}
+	p, err := s.Store.PlayerForSession(r.Context(), hashToken(token), s.now())
+	return p, err == nil && !p.Banned
+}
+
+func (s *Server) withPlayer(next func(http.ResponseWriter, *http.Request, store.Player)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p, ok := s.sessionPlayer(r)
+		if !ok {
+			fail(w, http.StatusUnauthorized, "unauthorized", "connexion requise")
+			return
+		}
+		next(w, r, p)
+	}
+}
+
+func (s *Server) withAdmin(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if s.AdminToken == "" || subtle.ConstantTimeCompare([]byte(token), []byte(s.AdminToken)) != 1 {
+			fail(w, http.StatusUnauthorized, "unauthorized", "réservé à l'administration")
+			return
+		}
+		next(w, r)
+	}
+}
+
+// --- Profil
+
+func (s *Server) getMe(w http.ResponseWriter, r *http.Request, p store.Player) {
+	writeJSON(w, http.StatusOK, p)
+}
+
+func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, p store.Player) {
+	var body struct {
+		Name    *string `json:"name"`
+		Country *string `json:"country"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&body); err != nil {
+		fail(w, http.StatusBadRequest, "bad_request", "requête illisible")
+		return
+	}
+	if body.Name != nil {
+		name, ok := cleanName(*body.Name)
+		if !ok {
+			fail(w, http.StatusBadRequest, "invalid_name", "pseudo de 3 à 16 caractères : lettres, chiffres, espace, - _ .")
+			return
+		}
+		p.Name = name
+	}
+	if body.Country != nil {
+		country := strings.ToUpper(strings.TrimSpace(*body.Country))
+		if country != "" && geo.Continent(country) == "" {
+			fail(w, http.StatusBadRequest, "invalid_country", "code pays ISO inconnu")
+			return
+		}
+		p.Country, p.Continent = country, geo.Continent(country)
+	}
+	if err := s.Store.UpdatePlayer(r.Context(), p.ID, p.Name, p.Country, p.Continent); err != nil {
+		if errors.Is(err, store.ErrNameTaken) {
+			fail(w, http.StatusConflict, "name_taken", "pseudo déjà pris")
+			return
+		}
+		internal(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
+func (s *Server) deleteMe(w http.ResponseWriter, r *http.Request, p store.Player) {
+	if err := s.Store.DeletePlayer(r.Context(), p.ID); err != nil {
+		internal(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// cleanName accepte de 3 à 16 caractères que la police du jeu sait afficher :
+// lettres et chiffres du Latin-1, espace, tiret, souligné et point.
+func cleanName(raw string) (string, bool) {
+	name := strings.Join(strings.Fields(raw), " ")
+	n := utf8.RuneCountInString(name)
+	if n < 3 || n > 16 {
+		return "", false
+	}
+	for _, c := range name {
+		ok := c <= 0xFF && (unicode.IsLetter(c) || unicode.IsDigit(c) || c == ' ' || c == '-' || c == '_' || c == '.')
+		if !ok {
+			return "", false
+		}
+	}
+	return name, true
+}
+
+// --- Morceaux
+
+func parseHash(r *http.Request) ([]byte, bool) {
+	h, err := hex.DecodeString(r.PathValue("hash"))
+	return h, err == nil && len(h) == 32
+}
+
+func (s *Server) getSong(w http.ResponseWriter, r *http.Request) {
+	hash, ok := parseHash(r)
+	if !ok {
+		fail(w, http.StatusBadRequest, "bad_hash", "empreinte invalide")
+		return
+	}
+	song, err := s.Store.Song(r.Context(), hash)
+	if errors.Is(err, store.ErrNotFound) {
+		fail(w, http.StatusNotFound, "unknown_song", "morceau inconnu")
+		return
+	} else if err != nil {
+		internal(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, song)
+}
+
+func (s *Server) getPartition(w http.ResponseWriter, r *http.Request) {
+	hash, ok := parseHash(r)
+	if !ok {
+		fail(w, http.StatusBadRequest, "bad_hash", "empreinte invalide")
+		return
+	}
+	p, err := s.Store.Partition(r.Context(), hash)
+	if errors.Is(err, store.ErrNotFound) {
+		fail(w, http.StatusNotFound, "unknown_song", "morceau inconnu")
+		return
+	} else if err != nil {
+		internal(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	w.Write(p)
+}
+
+// putPartition enregistre la partition d'un morceau du joueur, désignée par
+// son empreinte. Elle est contrôlée par le vérificateur avant d'être gardée.
+func (s *Server) putPartition(w http.ResponseWriter, r *http.Request, p store.Player) {
+	hash, ok := parseHash(r)
+	if !ok {
+		fail(w, http.StatusBadRequest, "bad_hash", "empreinte invalide")
+		return
+	}
+	if !s.limits.allow("partition:"+strconv.FormatInt(p.ID, 10), 20, time.Hour, s.now()) {
+		fail(w, http.StatusTooManyRequests, "rate_limited", "trop d'envois")
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxPartition+1))
+	if err != nil || len(body) > maxPartition {
+		fail(w, http.StatusRequestEntityTooLarge, "too_large", "partition trop grande")
+		return
+	}
+	sum := sha256.Sum256(body)
+	if subtle.ConstantTimeCompare(sum[:], hash) != 1 {
+		fail(w, http.StatusBadRequest, "hash_mismatch", "l'empreinte ne correspond pas")
+		return
+	}
+	if _, err := s.Store.Song(r.Context(), hash); err == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	info, err := s.Replayer.Partition(r.Context(), body)
+	if errors.Is(err, verify.ErrRejected) {
+		fail(w, http.StatusUnprocessableEntity, "invalid_partition", err.Error())
+		return
+	} else if err != nil {
+		internal(w, r, err)
+		return
+	}
+	title := strings.TrimSpace(r.URL.Query().Get("title"))
+	if utf8.RuneCountInString(title) > 80 {
+		title = string([]rune(title)[:80])
+	}
+	song := store.Song{Hash: hash, Title: title, Duration: info.Duration}
+	if err := s.Store.AddSong(r.Context(), song, body, &p.ID, s.now()); err != nil {
+		internal(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+}
+
+// --- Courses
+
+// postRun reçoit le journal d'une course, la rejoue et garde son score s'il
+// bat le meilleur du joueur. Le score du jeu n'est pas envoyé : seul compte
+// celui que recalcule le vérificateur.
+func (s *Server) postRun(w http.ResponseWriter, r *http.Request, p store.Player) {
+	if !s.limits.allow("run:"+strconv.FormatInt(p.ID, 10), 60, time.Hour, s.now()) {
+		fail(w, http.StatusTooManyRequests, "rate_limited", "trop d'envois")
+		return
+	}
+	journal, err := io.ReadAll(io.LimitReader(r.Body, maxJournal+1))
+	if err != nil || len(journal) > maxJournal {
+		fail(w, http.StatusRequestEntityTooLarge, "too_large", "journal trop grand")
+		return
+	}
+	header, err := replay.Parse(journal)
+	if err != nil {
+		fail(w, http.StatusBadRequest, "invalid_journal", "journal illisible")
+		return
+	}
+	song, err := s.Store.Song(r.Context(), header.Partition[:])
+	if errors.Is(err, store.ErrNotFound) {
+		fail(w, http.StatusConflict, "unknown_song", "partition inconnue : l'envoyer d'abord")
+		return
+	} else if err != nil {
+		internal(w, r, err)
+		return
+	}
+	// Un morceau livré se court sur son propre circuit, un morceau du joueur
+	// sur celui des morceaux perso.
+	if (song.Builtin != nil) != (header.Track != replay.CustomTrack) || (song.Builtin != nil && *song.Builtin != header.Track) {
+		fail(w, http.StatusBadRequest, "track_mismatch", "le circuit ne correspond pas au morceau")
+		return
+	}
+	partition, err := s.Store.Partition(r.Context(), song.Hash)
+	if err != nil {
+		internal(w, r, err)
+		return
+	}
+	result, err := s.Replayer.Replay(r.Context(), journal, partition)
+	if errors.Is(err, verify.ErrRejected) {
+		slog.WarnContext(r.Context(), "course refusée", slog.Int64("player", p.ID), slog.String("reason", result.Error))
+		fail(w, http.StatusUnprocessableEntity, "rejected", result.Error)
+		return
+	} else if err != nil {
+		internal(w, r, err)
+		return
+	}
+	detail, _ := json.Marshal(result)
+	run := store.Run{
+		PlayerID: p.ID, SongHash: song.Hash, Rules: result.Rules, Difficulty: result.Difficulty, Ship: result.Ship,
+		Score: result.Score, Time: result.Time, Rank: result.Rank, Racers: result.Racers, Detail: string(detail),
+		Journal: journal, Platform: clip(r.Header.Get("X-Soundwave-Platform"), 16), Version: clip(r.Header.Get("X-Soundwave-Version"), 32),
+	}
+	best, err := s.Store.SubmitRun(r.Context(), run, s.now())
+	if err != nil {
+		internal(w, r, err)
+		return
+	}
+	response := map[string]any{"result": result, "best": best}
+	q := store.BoardQuery{SongHash: song.Hash, Rules: result.Rules, Difficulty: result.Difficulty, Ship: -1}
+	if e, err := s.Store.BoardEntry(r.Context(), q, p.ID); err == nil {
+		response["position"] = e.Position
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func clip(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}
+
+// --- Classements
+
+func (s *Server) getBoard(w http.ResponseWriter, r *http.Request) {
+	hash, ok := parseHash(r)
+	if !ok {
+		fail(w, http.StatusBadRequest, "bad_hash", "empreinte invalide")
+		return
+	}
+	v := r.URL.Query()
+	q := store.BoardQuery{SongHash: hash, Rules: atoi(v.Get("rules"), 1), Difficulty: atoi(v.Get("difficulty"), 2),
+		Ship: atoi(v.Get("ship"), -1), Limit: min(max(atoi(v.Get("limit"), 50), 1), maxBoardPage), Offset: max(atoi(v.Get("offset"), 0), 0)}
+	if c := strings.ToUpper(v.Get("country")); c != "" {
+		if geo.Continent(c) == "" {
+			fail(w, http.StatusBadRequest, "invalid_country", "code pays ISO inconnu")
+			return
+		}
+		q.Country = c
+	} else if c := strings.ToUpper(v.Get("continent")); c != "" {
+		if !geo.ValidContinent(c) {
+			fail(w, http.StatusBadRequest, "invalid_continent", "continent inconnu")
+			return
+		}
+		q.Continent = c
+	}
+	entries, err := s.Store.Board(r.Context(), q)
+	if err != nil {
+		internal(w, r, err)
+		return
+	}
+	response := map[string]any{"entries": entries}
+	if p, ok := s.sessionPlayer(r); ok {
+		if e, err := s.Store.BoardEntry(r.Context(), q, p.ID); err == nil {
+			response["me"] = e
+		}
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func atoi(s string, fallback int) int {
+	if n, err := strconv.Atoi(s); err == nil {
+		return n
+	}
+	return fallback
+}
+
+// --- Administration
+
+func (s *Server) adminDeleteRun(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		fail(w, http.StatusBadRequest, "bad_id", "identifiant invalide")
+		return
+	}
+	if err := s.Store.DeleteRun(r.Context(), id); errors.Is(err, store.ErrNotFound) {
+		fail(w, http.StatusNotFound, "not_found", "course introuvable")
+		return
+	} else if err != nil {
+		internal(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) adminBan(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		fail(w, http.StatusBadRequest, "bad_id", "identifiant invalide")
+		return
+	}
+	banned := r.URL.Query().Get("lift") == ""
+	if err := s.Store.SetBanned(r.Context(), id, banned); errors.Is(err, store.ErrNotFound) {
+		fail(w, http.StatusNotFound, "not_found", "joueur introuvable")
+		return
+	} else if err != nil {
+		internal(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// --- Limite de débit, en mémoire : le serveur tourne sur une seule machine.
+
+type limiter struct {
+	mu      sync.Mutex
+	windows map[string]*window
+}
+
+type window struct {
+	start time.Time
+	count int
+}
+
+func (l *limiter) allow(key string, limit int, period time.Duration, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.windows == nil {
+		l.windows = map[string]*window{}
+	}
+	if len(l.windows) > 100000 {
+		for k, w := range l.windows {
+			if now.Sub(w.start) > period {
+				delete(l.windows, k)
+			}
+		}
+	}
+	w, ok := l.windows[key]
+	if !ok || now.Sub(w.start) > period {
+		l.windows[key] = &window{start: now, count: 1}
+		return true
+	}
+	w.count++
+	return w.count <= limit
+}
+
+func clientIP(r *http.Request) string {
+	// Derrière le proxy de Dokku, l'adresse du client est la dernière
+	// ajoutée à X-Forwarded-For.
+	if f := r.Header.Get("X-Forwarded-For"); f != "" {
+		parts := strings.Split(f, ",")
+		return strings.TrimSpace(parts[len(parts)-1])
+	}
+	host := r.RemoteAddr
+	if i := strings.LastIndex(host, ":"); i > 0 {
+		host = host[:i]
+	}
+	return host
+}

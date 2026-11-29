@@ -1,0 +1,17 @@
+{
+  "name": "soundwave",
+  "description": "Classement en ligne de Soundwave",
+  "healthchecks": {
+    "web": [
+      {
+        "type": "startup",
+        "name": "web check",
+        "description": "Vérifie que le serveur répond avant de basculer le trafic",
+        "path": "/healthz",
+        "attempts": 5,
+        "wait": 2,
+        "timeout": 5
+      }
+    ]
+  }
+}

@@ -13,6 +13,7 @@
 #include "sim/sha256.h"
 
 #include <cstdio>
+#include <string>
 #include <vector>
 
 namespace {
@@ -35,8 +36,18 @@ int fail(const char* reason) {
 } // namespace
 
 int main(int argc, char** argv) {
+    // Contrôle d'une partition envoyée par un joueur, avant de l'accepter.
+    if (argc == 3 && std::string(argv[1]) == "--partition") {
+        const std::vector<unsigned char> packed = readFile(argv[2]);
+        music::Partition partition;
+        if (packed.empty() || !music::unpack(packed.data(), packed.size(), partition)) return fail("partition illisible");
+        if (partition.duration < 20.0f || partition.duration > 600.0f) return fail("durée hors limites");
+        std::printf("{\"ok\":true,\"duration\":%.3f,\"tempo\":%.2f,\"beats\":%zu}\n",
+                    static_cast<double>(partition.duration), static_cast<double>(partition.tempo), partition.beats.size());
+        return 0;
+    }
     if (argc != 3) {
-        std::fprintf(stderr, "usage : verify course.swrp partition.bin\n");
+        std::fprintf(stderr, "usage : verify course.swrp partition.bin\n        verify --partition partition.bin\n");
         return 2;
     }
     const std::vector<unsigned char> replayBytes = readFile(argv[1]);

@@ -1,0 +1,107 @@
+// Serveur du classement en ligne de Soundwave.
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/bornholm/soundwave/server/internal/api"
+	"github.com/bornholm/soundwave/server/internal/auth"
+	"github.com/bornholm/soundwave/server/internal/config"
+	"github.com/bornholm/soundwave/server/internal/store"
+	"github.com/bornholm/soundwave/server/internal/verify"
+)
+
+// version est fixée à la compilation (-ldflags "-X main.version=...").
+var version = "dev"
+
+func main() {
+	if err := run(); err != nil {
+		slog.Error("arrêt sur erreur", slog.Any("error", err))
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+
+	conf, err := config.Parse()
+	if err != nil {
+		return err
+	}
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.Level(conf.LogLevel)})))
+	slog.Info("démarrage du serveur du classement", slog.String("version", version))
+	if len(conf.GoogleClientIDs) == 0 {
+		return errors.New("SW_GOOGLE_CLIENT_IDS est vide : aucune connexion ne serait acceptée")
+	}
+
+	db, err := store.Open(ctx, conf.Database)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	verifier := verify.Verifier{Binary: conf.Verifier}
+	partitionDuration := func(p []byte) (float64, error) {
+		info, err := verifier.Partition(ctx, p)
+		return info.Duration, err
+	}
+	if err := db.RegisterBuiltin(ctx, conf.Partitions, partitionDuration, time.Now()); err != nil {
+		return err
+	}
+
+	server := &api.Server{
+		Store:      db,
+		Auth:       &auth.Google{Audiences: conf.GoogleClientIDs},
+		Replayer:   verifier,
+		AdminToken: conf.AdminToken,
+	}
+	httpServer := &http.Server{
+		Addr:              conf.ListenAddress(),
+		Handler:           server.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+
+	// Ménage des sessions expirées, une fois par jour.
+	go func() {
+		ticker := time.NewTicker(24 * time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err := db.PurgeSessions(ctx, time.Now()); err != nil {
+					slog.Warn("ménage des sessions", slog.Any("error", err))
+				}
+			}
+		}
+	}()
+
+	errs := make(chan error, 1)
+	go func() {
+		slog.Info("écoute", slog.String("address", httpServer.Addr))
+		errs <- httpServer.ListenAndServe()
+	}()
+	select {
+	case err := <-errs:
+		if !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+	case <-ctx.Done():
+		shutdown, cancelShutdown := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancelShutdown()
+		return httpServer.Shutdown(shutdown)
+	}
+	return nil
+}

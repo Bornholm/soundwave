@@ -71,6 +71,17 @@ jobs:
       - name: Vérifier les partitions des morceaux livrés
         run: tools/partitions.sh --check
 
+      # Le serveur du classement : ses tests rejouent une vraie course avec le
+      # vérificateur que le jeu vient de compiler.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: Tester le serveur du classement
+        working-directory: server
+        run: go vet ./... && go test ./...
+
       - name: Préparer l'archive
         run: |
           mkdir -p dist/soundwave-linux-x86_64
