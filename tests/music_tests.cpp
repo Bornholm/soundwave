@@ -2,6 +2,7 @@
 // tempo, les temps et les sections.
 #include "music/analysis.h"
 #include "music/decode.h"
+#include "music/fingerprint.h"
 
 #include <cmath>
 #include <cstdint>
@@ -246,6 +247,35 @@ void testAac() {
     music::decodeMemory(bytes.data(), bytes.size() / 3, audio, error);
 }
 
+// L'empreinte reconnaît un morceau rééchantillonné, baissé de 6 dB et coupé
+// de 1,5 s, et le distingue d'un autre.
+void testFingerprint() {
+    auto load = [](const char* name) {
+        music::Audio audio;
+        std::string error;
+        const std::string path = std::string(SOUNDWAVE_ASSETS) + "/music/" + name;
+        CHECK(music::decodeFile(path, audio, error), "%s : %s", name, error.c_str());
+        return audio;
+    };
+    const music::Audio neon = load("neon.ogg"), canyon = load("canyon.ogg");
+    const std::vector<float> mono = neon.mono();
+    const std::vector<uint32_t> a = music::fingerprint(mono.data(), mono.size(), neon.sampleRate);
+    CHECK(a.size() > 900, "empreinte de %zu valeurs pour deux minutes", a.size());
+
+    // Même morceau, à 22 050 Hz, plus faible, sans son début.
+    const size_t skip = static_cast<size_t>(1.5f * static_cast<float>(neon.sampleRate));
+    std::vector<float> other;
+    for (size_t i = skip; i + 1 < mono.size(); i += 2) other.push_back(0.5f * (mono[i] + mono[i + 1]) * 0.5f);
+    const std::vector<uint32_t> b = music::fingerprint(other.data(), other.size(), neon.sampleRate / 2);
+    const float same = music::fingerprintDistance(a, b);
+    CHECK(same < 0.15f, "même morceau : %.3f des bits diffèrent", same);
+
+    const std::vector<float> cm = canyon.mono();
+    const float different = music::fingerprintDistance(a, music::fingerprint(cm.data(), cm.size(), canyon.sampleRate));
+    CHECK(different > 0.3f, "morceaux différents : %.3f des bits diffèrent", different);
+    std::printf("empreintes : même morceau %.3f, différents %.3f\n", same, different);
+}
+
 } // namespace
 
 int main() {
@@ -255,6 +285,7 @@ int main() {
     testPacking();
     testDegenerate();
     testAac();
+    testFingerprint();
     if (failures) {
         std::printf("%d échec(s)\n", failures);
         return 1;

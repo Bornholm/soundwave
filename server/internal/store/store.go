@@ -186,10 +186,11 @@ func (s *Store) PurgeSessions(ctx context.Context, now time.Time) error {
 
 // Song est un morceau connu du serveur.
 type Song struct {
-	Hash     []byte  `json:"-"`
-	Builtin  *int    `json:"builtin,omitempty"`
-	Title    string  `json:"title"`
-	Duration float64 `json:"duration"`
+	Hash        []byte  `json:"-"`
+	Builtin     *int    `json:"builtin,omitempty"`
+	Title       string  `json:"title"`
+	Duration    float64 `json:"duration"`
+	Fingerprint []byte  `json:"-"` // empreinte acoustique, morceaux du joueur seulement
 }
 
 func (s *Store) Song(ctx context.Context, hash []byte) (Song, error) {
@@ -217,9 +218,52 @@ func (s *Store) Partition(ctx context.Context, hash []byte) ([]byte, error) {
 
 // AddSong enregistre un morceau, sans rien changer s'il est déjà connu.
 func (s *Store) AddSong(ctx context.Context, song Song, partition []byte, createdBy *int64, now time.Time) error {
-	_, err := s.db.ExecContext(ctx, "INSERT INTO songs (hash, builtin, title, duration, partition, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (hash) DO NOTHING",
-		song.Hash, song.Builtin, song.Title, song.Duration, partition, createdBy, now.Unix())
+	_, err := s.db.ExecContext(ctx, "INSERT INTO songs (hash, builtin, title, duration, partition, fingerprint, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (hash) DO NOTHING",
+		song.Hash, song.Builtin, song.Title, song.Duration, partition, song.Fingerprint, createdBy, now.Unix())
 	return err
+}
+
+// SongsNear renvoie les morceaux du joueur, avec leur empreinte, dont la durée
+// est à moins de `tolerance` secondes de `duration`.
+func (s *Store) SongsNear(ctx context.Context, duration, tolerance float64) ([]Song, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT hash, title, duration, fingerprint FROM songs WHERE fingerprint IS NOT NULL AND duration BETWEEN ? AND ?",
+		duration-tolerance, duration+tolerance)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Song
+	for rows.Next() {
+		var song Song
+		if err := rows.Scan(&song.Hash, &song.Title, &song.Duration, &song.Fingerprint); err != nil {
+			return nil, err
+		}
+		out = append(out, song)
+	}
+	return out, rows.Err()
+}
+
+// RenameSong change le titre d'un morceau du joueur (modération).
+func (s *Store) RenameSong(ctx context.Context, hash []byte, title string) error {
+	res, err := s.db.ExecContext(ctx, "UPDATE songs SET title = ? WHERE hash = ? AND builtin IS NULL", title, hash)
+	return mustAffect(res, err)
+}
+
+// DeleteSong retire un morceau du joueur et ses courses (modération).
+func (s *Store) DeleteSong(ctx context.Context, hash []byte) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "DELETE FROM runs WHERE song_hash = ? AND EXISTS (SELECT 1 FROM songs WHERE hash = ? AND builtin IS NULL)", hash, hash); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, "DELETE FROM songs WHERE hash = ? AND builtin IS NULL", hash)
+	if err := mustAffect(res, err); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Run est une course vérifiée.

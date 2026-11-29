@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -184,15 +186,16 @@ func TestLeaderboard(t *testing.T) {
 	}
 
 	// Partitions : un morceau connu, une partition qui ne correspond pas à son empreinte.
-	if code := b.do("PUT", "/v1/songs/"+neon+"/partition", bytes.NewReader(partition), nil); code != 204 {
+	fp := fingerprint(1, 0)
+	if code := b.json("PUT", "/v1/songs/"+neon+"/partition", songUpload{partition, fp, ""}, nil); code != 204 {
 		t.Errorf("partition connue : %d", code)
 	}
 	garbage := []byte("pas une partition")
 	gsum := sha256.Sum256(garbage)
-	if code := b.do("PUT", "/v1/songs/"+hex.EncodeToString(gsum[:])+"/partition", bytes.NewReader(garbage), nil); code != 422 {
+	if code := b.json("PUT", "/v1/songs/"+hex.EncodeToString(gsum[:])+"/partition", songUpload{garbage, fp, ""}, nil); code != 422 {
 		t.Errorf("partition invalide : %d", code)
 	}
-	if code := b.do("PUT", "/v1/songs/"+neon+"/partition", bytes.NewReader(garbage), nil); code != 400 {
+	if code := b.json("PUT", "/v1/songs/"+neon+"/partition", songUpload{garbage, fp, ""}, nil); code != 400 {
 		t.Errorf("empreinte fausse : %d", code)
 	}
 	var data []byte
@@ -313,6 +316,128 @@ func TestAuthCode(t *testing.T) {
 	defer bare.Close()
 	if code := (&client{t: t, base: bare.URL}).json("POST", "/v1/auth/code", map[string]string{"code": "bon", "verifier": verifier, "redirectUri": "http://127.0.0.1:41234"}, nil); code != 501 {
 		t.Errorf("échange non configuré : %d", code)
+	}
+}
+
+type songUpload struct {
+	Partition   []byte `json:"partition"`
+	Fingerprint []byte `json:"fingerprint"`
+	Title       string `json:"title"`
+}
+
+// fingerprint fabrique une empreinte de 960 valeurs : même graine, même
+// morceau ; `noise` est la part de bits changés, comme un autre encodage.
+func fingerprint(seed uint64, noise float64) []byte {
+	base := rand.New(rand.NewPCG(seed, seed))
+	flip := rand.New(rand.NewPCG(seed+1000, uint64(noise*1e6)))
+	out := make([]byte, 4*960)
+	for i := 0; i < 960; i++ {
+		v := base.Uint32()
+		for b := 0; b < 32; b++ {
+			if flip.Float64() < noise {
+				v ^= 1 << b
+			}
+		}
+		binary.LittleEndian.PutUint32(out[4*i:], v)
+	}
+	return out
+}
+
+// anyPartition accepte toute partition, longue de trois minutes : les
+// morceaux du joueur se testent sans vrais fichiers.
+type anyPartition struct{}
+
+func (anyPartition) Replay(context.Context, []byte, []byte) (verify.Result, error) {
+	return verify.Result{}, verify.ErrRejected
+}
+
+func (anyPartition) Partition(context.Context, []byte) (verify.PartitionInfo, error) {
+	return verify.PartitionInfo{OK: true, Duration: 180}, nil
+}
+
+// Un même morceau du joueur, sous deux encodages, n'a qu'une partition de
+// référence ; un autre morceau en a une à lui.
+func TestCustomSongs(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "test.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	srv := httptest.NewServer((&Server{Store: db, Auth: fakeAuth{"a": "sub-a", "b": "sub-b"}, Replayer: anyPartition{}, AdminToken: "admin"}).Handler())
+	defer srv.Close()
+	login := func(token string) *client {
+		c := &client{t: t, base: srv.URL}
+		var out struct {
+			Token string `json:"token"`
+		}
+		c.json("POST", "/v1/auth/token", map[string]string{"idToken": token}, &out)
+		c.token = out.Token
+		return c
+	}
+	a, b := login("a"), login("b")
+	hashOf := func(p []byte) string {
+		sum := sha256.Sum256(p)
+		return hex.EncodeToString(sum[:])
+	}
+	mp3, m4a, other := []byte("partition du MP3"), []byte("partition du M4A"), []byte("autre morceau")
+
+	// Sans connexion, pas de reconnaissance : une empreinte dit ce qu'on écoute.
+	anon := &client{t: t, base: srv.URL}
+	if code := anon.json("POST", "/v1/songs/match", map[string]any{"fingerprint": fingerprint(1, 0), "duration": 180}, nil); code != 401 {
+		t.Errorf("reconnaissance sans compte : %d", code)
+	}
+	if code := a.json("POST", "/v1/songs/match", map[string]any{"fingerprint": fingerprint(1, 0), "duration": 180}, nil); code != 404 {
+		t.Errorf("morceau encore inconnu : %d", code)
+	}
+	if code := a.json("PUT", "/v1/songs/"+hashOf(mp3)+"/partition", songUpload{mp3, fingerprint(1, 0), "  Artiste\n - Titre "}, nil); code != 201 {
+		t.Fatalf("premier envoi : %d", code)
+	}
+	if code := a.json("PUT", "/v1/songs/"+hashOf(mp3)+"/partition", songUpload{mp3, []byte("court"), ""}, nil); code != 400 {
+		t.Errorf("empreinte illisible : %d", code)
+	}
+	// Le même morceau, autre encodage : la référence existe déjà.
+	var conflict struct {
+		Code      string        `json:"code"`
+		Reference songReference `json:"reference"`
+	}
+	if code := b.json("PUT", "/v1/songs/"+hashOf(m4a)+"/partition", songUpload{m4a, fingerprint(1, 0.04), "Autre titre"}, &conflict); code != 409 ||
+		conflict.Code != "reference_exists" || conflict.Reference.Hash != hashOf(mp3) || conflict.Reference.Title != "Artiste - Titre" {
+		t.Errorf("second encodage : %d %+v", code, conflict)
+	}
+	var ref songReference
+	if code := b.json("POST", "/v1/songs/match", map[string]any{"fingerprint": fingerprint(1, 0.04), "duration": 183}, &ref); code != 200 || ref.Hash != hashOf(mp3) {
+		t.Errorf("reconnaissance : %d %+v", code, ref)
+	}
+	// Un autre morceau de même durée n'est pas confondu ; trop loin en durée, pas comparé.
+	if code := b.json("POST", "/v1/songs/match", map[string]any{"fingerprint": fingerprint(2, 0), "duration": 180}, nil); code != 404 {
+		t.Errorf("autre morceau reconnu : %d", code)
+	}
+	if code := b.json("POST", "/v1/songs/match", map[string]any{"fingerprint": fingerprint(1, 0), "duration": 240}, nil); code != 404 {
+		t.Errorf("durée trop différente : %d", code)
+	}
+	if code := b.json("PUT", "/v1/songs/"+hashOf(other)+"/partition", songUpload{other, fingerprint(2, 0), ""}, nil); code != 201 {
+		t.Errorf("autre morceau : %d", code)
+	}
+
+	// Modération : renommer, retirer ; jamais un morceau livré.
+	admin := &client{t: t, base: srv.URL, token: "admin"}
+	if code := admin.json("PATCH", "/v1/admin/songs/"+hashOf(mp3), map[string]string{"title": "Titre corrigé"}, nil); code != 204 {
+		t.Errorf("renommage : %d", code)
+	}
+	var song store.Song
+	a.do("GET", "/v1/songs/"+hashOf(mp3), nil, &song)
+	if song.Title != "Titre corrigé" {
+		t.Errorf("titre après renommage : %q", song.Title)
+	}
+	if code := admin.do("DELETE", "/v1/admin/songs/"+hashOf(mp3), nil, nil); code != 204 {
+		t.Errorf("retrait : %d", code)
+	}
+	if code := b.json("POST", "/v1/songs/match", map[string]any{"fingerprint": fingerprint(1, 0.04), "duration": 180}, nil); code != 404 {
+		t.Errorf("morceau retiré encore reconnu : %d", code)
+	}
+	if code := admin.do("DELETE", "/v1/admin/songs/"+hashOf(mp3), nil, nil); code != 404 {
+		t.Errorf("second retrait : %d", code)
 	}
 }
 

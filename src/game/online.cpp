@@ -59,6 +59,30 @@ std::string hex(const uint8_t* data, size_t size) {
 }
 
 // Paramètre d'URL, encodé.
+std::string base64(const std::vector<uint8_t>& data) {
+    static const char* const kAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve((data.size() + 2) / 3 * 4);
+    for (size_t i = 0; i < data.size(); i += 3) {
+        const uint32_t n = (uint32_t(data[i]) << 16) | (i + 1 < data.size() ? uint32_t(data[i + 1]) << 8 : 0) |
+                           (i + 2 < data.size() ? uint32_t(data[i + 2]) : 0);
+        out += kAlphabet[(n >> 18) & 63];
+        out += kAlphabet[(n >> 12) & 63];
+        out += i + 1 < data.size() ? kAlphabet[(n >> 6) & 63] : '=';
+        out += i + 2 < data.size() ? kAlphabet[n & 63] : '=';
+    }
+    return out;
+}
+
+// Empreinte acoustique telle que le serveur la lit : petit-boutiste.
+std::vector<uint8_t> fingerprintBytes(const std::vector<uint32_t>& fingerprint) {
+    std::vector<uint8_t> out;
+    out.reserve(fingerprint.size() * 4);
+    for (uint32_t v : fingerprint)
+        for (int b = 0; b < 4; b++) out.push_back(static_cast<uint8_t>(v >> (8 * b)));
+    return out;
+}
+
 std::string urlEncode(const std::string& s) {
     std::string out;
     for (const unsigned char c : s) {
@@ -128,6 +152,7 @@ void Online::init() {
         p.partition = loadFile(queueDir + p.file + ".bin");
         const std::vector<uint8_t> title = loadFile(queueDir + p.file + ".txt");
         p.title.assign(title.begin(), title.end());
+        p.fingerprint = loadFile(queueDir + p.file + ".fp");
         if (!p.journal.empty()) queue_.push_back(std::move(p));
     }
     if (!queue_.empty()) logInfo("Classement : %d course(s) en attente d'envoi", static_cast<int>(queue_.size()));
@@ -304,7 +329,57 @@ void Online::requestBoard(const BoardQuery& query) {
 
 // --- Courses
 
-void Online::submit(const std::vector<uint8_t>& journal, const std::vector<uint8_t>& partition, const std::string& title) {
+// --- Partition de référence des morceaux du joueur
+
+void Online::matchSong(const std::string& localHash, const std::vector<uint32_t>& fingerprint, float duration) {
+    if (!signedIn() || fingerprint.empty()) return;
+    reference_ = SongReference{};
+    reference_.state = SongReference::Searching;
+    reference_.localHash = localHash;
+    core::HttpRequest req = request("POST", "/v1/songs/match");
+    req.headers.emplace_back("Content-Type", "application/json");
+    const std::string body = "{\"fingerprint\":\"" + base64(fingerprintBytes(fingerprint)) + "\",\"duration\":" + std::to_string(duration) + "}";
+    req.body.assign(body.begin(), body.end());
+    http_.send(req, [this, localHash](const core::HttpResponse& res) {
+        if (reference_.localHash != localHash) return; // un autre morceau a été chargé depuis
+        if (res.status == 404) {
+            reference_.state = SongReference::Unknown; // sa partition deviendra la référence
+            return;
+        }
+        bool ok = false;
+        const core::Json j = core::Json::parse(res.text(), &ok);
+        if (!res.ok() || !ok) {
+            reference_.state = SongReference::Failed;
+            return;
+        }
+        fetchReference(localHash, j);
+    });
+}
+
+void Online::fetchReference(const std::string& localHash, const core::Json& ref) {
+    const std::string hash = ref["hash"].asString(), title = ref["title"].asString();
+    if (hash.size() != 64) {
+        reference_.state = SongReference::Failed;
+        return;
+    }
+    reference_.localHash = localHash;
+    reference_.state = SongReference::Searching;
+    http_.send(request("GET", "/v1/songs/" + hash + "/partition"), [this, localHash, hash, title](const core::HttpResponse& res) {
+        if (reference_.localHash != localHash) return;
+        // La partition doit être celle qu'annonce son empreinte.
+        if (!res.ok() || songHash(res.body) != hash) {
+            reference_.state = SongReference::Failed;
+            return;
+        }
+        reference_.state = SongReference::Ready;
+        reference_.hash = hash;
+        reference_.title = title;
+        reference_.partition = res.body;
+    });
+}
+
+void Online::submit(const std::vector<uint8_t>& journal, const std::vector<uint8_t>& partition, const std::string& title,
+                    const std::vector<uint32_t>& fingerprint) {
     if (dir_.empty() || journal.empty()) return;
     for (Pending& p : queue_) p.latest = false;
     Pending p;
@@ -314,11 +389,13 @@ void Online::submit(const std::vector<uint8_t>& journal, const std::vector<uint8
     p.journal = journal;
     p.partition = partition;
     p.title = title;
+    p.fingerprint = fingerprintBytes(fingerprint);
     p.latest = true;
     const std::string base = dir_ + "pending/" + p.file;
     saveFile(base + ".swrp", journal.data(), journal.size());
     if (!partition.empty()) saveFile(base + ".bin", partition.data(), partition.size());
     if (!title.empty()) saveFile(base + ".txt", title.data(), title.size());
+    if (!p.fingerprint.empty()) saveFile(base + ".fp", p.fingerprint.data(), p.fingerprint.size());
     queue_.push_back(std::move(p));
     while (queue_.size() > kMaxQueue) dropFirst();
     submit_ = SubmitStatus{};
@@ -332,6 +409,7 @@ void Online::dropFirst() {
     SDL_RemovePath((base + ".swrp").c_str());
     SDL_RemovePath((base + ".bin").c_str());
     SDL_RemovePath((base + ".txt").c_str());
+    SDL_RemovePath((base + ".fp").c_str());
     queue_.erase(queue_.begin());
 }
 
@@ -356,19 +434,34 @@ void Online::sendNext() {
             }
             logInfo("Classement : course acceptée, score %d, place %d", j["result"]["score"].asInt(), j["position"].asInt());
             dropFirst();
-        } else if (res.status == 409 && code == "unknown_song" && !first.partition.empty()) {
-            // Le serveur ne connaît pas ce morceau du joueur : sa partition
-            // d'abord, puis la course, au tour suivant.
+        } else if (res.status == 409 && code == "unknown_song" && !first.partition.empty() && !first.fingerprint.empty()) {
+            // Le serveur ne connaît pas ce morceau du joueur : sa partition,
+            // son empreinte acoustique et son titre d'abord, puis la course,
+            // au tour suivant.
             sending_ = true;
             const std::string hash = songHash(first.partition);
-            core::HttpRequest put = request("PUT", "/v1/songs/" + hash + "/partition?title=" + urlEncode(first.title));
-            put.headers.emplace_back("Content-Type", "application/octet-stream");
-            put.body = first.partition;
+            core::HttpRequest put = request("PUT", "/v1/songs/" + hash + "/partition");
+            put.headers.emplace_back("Content-Type", "application/json");
+            const std::string body = "{\"partition\":\"" + base64(first.partition) + "\",\"fingerprint\":\"" +
+                                     base64(first.fingerprint) + "\",\"title\":" + core::Json::quote(first.title) + "}";
+            put.body.assign(body.begin(), body.end());
             put.timeoutSeconds = 40;
             http_.send(put, [this](const core::HttpResponse& r) {
                 sending_ = false;
-                if (r.ok()) return;
-                if (r.status == 0 || r.status == 429 || r.status >= 500) {
+                if (r.ok() || queue_.empty()) return;
+                const core::Json answer = core::Json::parse(r.text());
+                if (r.status == 409 && answer["code"].asString() == "reference_exists") {
+                    // Ce morceau a déjà une partition de référence : cette
+                    // course, faite sur une autre, ne compte pas. La suivante
+                    // prendra la référence.
+                    Pending& refused = queue_.front();
+                    if (refused.latest) {
+                        submit_.state = SubmitStatus::Reference;
+                        fetchReference(songHash(refused.partition), answer["reference"]);
+                    }
+                    logInfo("Classement : ce morceau a déjà une partition de référence");
+                    dropFirst();
+                } else if (r.status == 0 || r.status == 429 || r.status >= 500) {
                     retryAt_ = now_ + kRetryDelay;
                 } else {
                     logWarn("Classement : partition refusée (%d)", r.status);

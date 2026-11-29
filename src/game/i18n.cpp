@@ -68,6 +68,7 @@ const Entry kEntries[] = {
     {"Classement en ligne : %de mondial", "Online leaderboard: #%d worldwide", "Clasificación en línea: %d.º mundial"},
     {"Course hors classement en ligne", "Race not ranked online", "Carrera fuera de la clasificación en línea"},
     {"Course refusée par le classement", "Race refused by the leaderboard", "Carrera rechazada por la clasificación"},
+    {"Ce morceau a une partition de référence : la prochaine course la prendra", "This track has a reference chart: your next race will use it", "Esta canción tiene una partitura de referencia: tu próxima carrera la usará"},
     {"PUBLIER CE SCORE EN LIGNE", "PUBLISH THIS SCORE ONLINE", "PUBLICAR ESTA PUNTUACIÓN"},
     {"Connexion réussie. Vous pouvez revenir au jeu.", "Signed in. You can go back to the game.", "Sesión iniciada. Puedes volver al juego."},
     {"Connexion annulée. Vous pouvez revenir au jeu.", "Sign-in cancelled. You can go back to the game.", "Inicio de sesión cancelado. Puedes volver al juego."},

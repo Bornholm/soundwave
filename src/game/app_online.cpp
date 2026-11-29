@@ -104,6 +104,26 @@ void App::startSignIn(bool publishAfter) {
     signIn.start(online.authConfig().signIn);
 }
 
+void App::updateReference() {
+    // Seulement connecté et publiant ses courses : l'empreinte dit ce
+    // qu'écoute le joueur, elle ne part pas pour un simple essai.
+    songs.fingerprinting = online.signedIn() && online.publish;
+    if (songs.loadedPath.empty() || !songs.fingerprinting) return;
+    if (matchedSerial != songs.loadSerial) {
+        // Connecté après le chargement du morceau : l'empreinte manque encore.
+        songs.ensureFingerprint();
+        matchedSerial = songs.loadSerial;
+        customLocalHash = Online::songHash(music::pack(sim::song(sim::kCustomTrack)));
+        online.matchSong(customLocalHash, songs.loadedFingerprint, songs.loadedDuration);
+    }
+    // Jamais en course, ni en multijoueur où l'hôte a déjà envoyé sa partition.
+    const Online::SongReference& ref = online.reference();
+    if (ref.state == Online::SongReference::Ready && ref.localHash == customLocalHash && !songs.reference &&
+        screen != Screen::Race && net.role == net::Role::Off) {
+        if (songs.applyReference(ref.partition, ref.title) && track == sim::kCustomTrack) startAttract();
+    }
+}
+
 void App::updateOnline() {
     SignInResult result;
     if (signIn.take(result)) {
@@ -252,7 +272,10 @@ void App::drawBoard() {
     boardSong = std::clamp(boardSong, 0, songCount - 1);
     const float left = 420.0f, right = 1180.0f, half = 330.0f;
     float y = 170.0f;
-    const char* songName = boardSong < sim::kTrackCount ? tr(sim::trackInfo(boardSong).name) : sim::trackInfo(sim::kCustomTrack).name;
+    // Morceau du joueur : le titre que garde le serveur, s'il en a un.
+    const char* songName = boardSong < sim::kTrackCount                     ? tr(sim::trackInfo(boardSong).name)
+                           : songs.reference && !songs.referenceTitle.empty() ? songs.referenceTitle.c_str()
+                                                                            : sim::trackInfo(sim::kCustomTrack).name;
     if (int d = ui.selector({left, y}, half, "MORCEAU", clip(songName, 18).c_str()); d != 0)
         boardSong = (boardSong + d + songCount) % songCount;
     static const char* const kLevels[] = {"Facile", "Normale", "Difficile"};
@@ -352,6 +375,9 @@ void App::drawArrivalOnline() {
             break;
         case SubmitStatus::Unranked: ui.text(at, "Course hors classement en ligne", 20.0f, kQuiet); break;
         case SubmitStatus::Rejected: ui.text(at, "Course refusée par le classement", 20.0f, kMagenta); break;
+        case SubmitStatus::Reference:
+            ui.text(at, "Ce morceau a une partition de référence : la prochaine course la prendra", 20.0f, kQuiet);
+            break;
         default: break;
         }
         return;

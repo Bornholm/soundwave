@@ -6,6 +6,7 @@
 #include "game/synth.h"
 #include "music/analysis.h"
 #include "music/decode.h"
+#include "music/fingerprint.h"
 #include "sim/content.h"
 #include "sim/generate.h"
 
@@ -454,6 +455,11 @@ bool SongLibrary::applyPackage(const std::vector<unsigned char>& bytes, Music* m
         install(p.partition, p.name, seconds);
         if (music) music->setCustom(toPcm(audio));
         loadedPath.clear();
+        loadedFingerprint.clear();
+        loadedTitle.clear();
+        loadSerial++;
+        reference = false;
+        referenceTitle.clear();
     } else {
         // Morceau livré : la musique est déjà là, seule la partition de l'hôte compte.
         sim::setSong(p.track, p.partition);
@@ -485,8 +491,38 @@ bool SongLibrary::loadFile(const std::string& path, const std::string& name, Mus
     install(partition, name.c_str(), seconds);
     if (music) music->setCustom(toPcm(audio));
     loadedPath = path;
+    loadedName = name;
+    loadedSeconds = seconds;
+    loadedDuration = partition.duration;
+    loadedFingerprint.clear();
+    if (fingerprinting) loadedFingerprint = music::fingerprint(mono.data(), mono.size(), audio.sampleRate);
+    loadedTitle = taggedTitle(path);
+    loadSerial++;
+    reference = false;
+    referenceTitle.clear();
     logInfo("Morceau du joueur : %s, %.1f s, %.1f BPM, confiance %.2f", name.c_str(), seconds,
             partition.tempo, partition.confidence);
+    return true;
+}
+
+const std::vector<uint32_t>& SongLibrary::ensureFingerprint() {
+    if (!loadedFingerprint.empty() || loadedPath.empty()) return loadedFingerprint;
+    music::Audio audio;
+    std::string reason;
+    if (music::decodeFile(loadedPath, audio, reason)) {
+        const std::vector<float> mono = audio.mono();
+        loadedFingerprint = music::fingerprint(mono.data(), mono.size(), audio.sampleRate);
+    }
+    return loadedFingerprint;
+}
+
+bool SongLibrary::applyReference(const std::vector<uint8_t>& packed, const std::string& title) {
+    music::Partition partition;
+    if (loadedPath.empty() || !music::unpack(packed.data(), packed.size(), partition)) return false;
+    install(partition, loadedName.c_str(), loadedSeconds);
+    reference = true;
+    referenceTitle = title;
+    logInfo("Morceau du joueur : partition de référence du classement en ligne installée");
     return true;
 }
 

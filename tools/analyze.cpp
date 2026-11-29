@@ -2,6 +2,7 @@
 // morceau avec un clic sur chaque temps, et une image annotée.
 #include "music/analysis.h"
 #include "music/decode.h"
+#include "music/fingerprint.h"
 
 #include <stb_image_write.h>
 
@@ -109,7 +110,7 @@ bool writeImage(const std::string& path, const music::Partition& p, const music:
 } // namespace
 
 int main(int argc, char** argv) {
-    std::string input, clicks, image, packed;
+    std::string input, clicks, image, packed, printed;
     float from = 0.0f, to = -1.0f;
     bool listBeats = false;
     for (int i = 1; i < argc; ++i) {
@@ -120,10 +121,11 @@ int main(int argc, char** argv) {
         else if (a == "--to" && i + 1 < argc) to = float(std::atof(argv[++i]));
         else if (a == "--beats") listBeats = true;
         else if (a == "--pack" && i + 1 < argc) packed = argv[++i];
+        else if (a == "--fingerprint" && i + 1 < argc) printed = argv[++i];
         else input = a;
     }
     if (input.empty()) {
-        std::fprintf(stderr, "usage : analyze morceau.ogg|wav [--clicks sortie.wav] [--image sortie.png] [--from s] [--to s] [--beats] [--pack partition.bin]\n");
+        std::fprintf(stderr, "usage : analyze morceau.ogg|wav [--clicks sortie.wav] [--image sortie.png] [--from s] [--to s] [--beats] [--pack partition.bin] [--fingerprint empreinte.bin]\n");
         return 2;
     }
     music::Audio audio;
@@ -144,6 +146,21 @@ int main(int argc, char** argv) {
         std::FILE* file = std::fopen(packed.c_str(), "wb");
         if (!file || std::fwrite(bytes.data(), 1, bytes.size(), file) != bytes.size()) {
             std::fprintf(stderr, "%s : écriture impossible\n", packed.c_str());
+            return 1;
+        }
+        std::fclose(file);
+    }
+
+    // Empreinte acoustique, telle que le jeu l'envoie au classement en ligne :
+    // entiers de 32 bits, petit-boutistes.
+    if (!printed.empty()) {
+        const std::vector<uint32_t> fp = music::fingerprint(mono.data(), mono.size(), audio.sampleRate);
+        std::vector<unsigned char> bytes;
+        for (uint32_t v : fp)
+            for (int b = 0; b < 4; b++) bytes.push_back(static_cast<unsigned char>(v >> (8 * b)));
+        std::FILE* file = std::fopen(printed.c_str(), "wb");
+        if (!file || std::fwrite(bytes.data(), 1, bytes.size(), file) != bytes.size()) {
+            std::fprintf(stderr, "%s : écriture impossible\n", printed.c_str());
             return 1;
         }
         std::fclose(file);

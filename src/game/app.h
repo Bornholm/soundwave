@@ -98,7 +98,8 @@ struct App {
     struct RankedRun {
         std::vector<uint8_t> journal;
         std::vector<uint8_t> partition; // morceau du joueur seulement
-        std::string title;
+        std::string title;                 // celui des étiquettes, jamais le nom du fichier
+        std::vector<uint32_t> fingerprint; // empreinte acoustique du morceau du joueur
         bool sent = false;
     } lastRun;
     void publishLastRun();
@@ -115,6 +116,11 @@ struct App {
     std::string boardHashes[sim::kTrackCount];
     void startSignIn(bool publishAfter);
     void updateOnline();
+    // Partition de référence du morceau du joueur, cherchée une fois par
+    // morceau chargé, et installée hors course.
+    void updateReference();
+    int matchedSerial = -1;
+    std::string customLocalHash; // partition analysée sur cet appareil
     void drawAccount();
     void drawBoard();
     void drawArrivalOnline();

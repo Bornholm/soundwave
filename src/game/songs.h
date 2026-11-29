@@ -41,9 +41,35 @@ struct SongLibrary {
 
     // Fichier du morceau du joueur actuellement chargé, vide s'il n'y en a pas.
     std::string loadedPath;
+    // Son empreinte acoustique, et le titre de ses étiquettes, vide s'il n'en
+    // a pas : jamais le nom du fichier, qui peut dire n'importe quoi de
+    // personnel. Seuls eux partent vers le classement en ligne.
+    std::vector<uint32_t> loadedFingerprint;
+    std::string loadedTitle;
+    // Calculer l'empreinte au chargement : seulement pour un joueur connecté
+    // qui publie ses courses, elle coûte un peu de temps.
+    bool fingerprinting = false;
+    // Calcule l'empreinte du morceau chargé s'il n'en a pas encore, en
+    // relisant son fichier. Vide si c'est impossible.
+    const std::vector<uint32_t>& ensureFingerprint();
+    float loadedDuration = 0.0f; // durée de la partition, en secondes
+    // Change à chaque morceau chargé.
+    int loadSerial = 0;
+    // Partition de référence du classement en ligne, installée à la place de
+    // celle analysée sur cet appareil : tous les joueurs de ce morceau ont
+    // alors la même piste. Son titre est celui que garde le serveur.
+    bool reference = false;
+    std::string referenceTitle;
+    bool applyReference(const std::vector<uint8_t>& packed, const std::string& title);
     // Hôte : paquet du morceau d'indice de piste donné. Vide avec `error`
     // renseigné si le morceau ne peut pas être envoyé.
     std::vector<unsigned char> makePackage(int track);
+
+  private:
+    std::string loadedName;
+    float loadedSeconds = 0.0f;
+
+  public:
     // Client : installe le morceau reçu de l'hôte. Remplit `out` pour que la
     // course reprenne ses éléments de piste.
     bool applyPackage(const std::vector<unsigned char>& bytes, Music* music, SongPackage& out);

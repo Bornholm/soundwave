@@ -225,7 +225,9 @@ bool App::useSongFile(const std::string& path) {
 
 void App::publishLastRun() {
     if (lastRun.journal.empty() || lastRun.sent) return;
-    online.submit(lastRun.journal, lastRun.partition, lastRun.title);
+    // Connecté depuis l'écran d'arrivée : le morceau a été chargé sans empreinte.
+    if (!lastRun.partition.empty() && lastRun.fingerprint.empty()) lastRun.fingerprint = songs.ensureFingerprint();
+    online.submit(lastRun.journal, lastRun.partition, lastRun.title, lastRun.fingerprint);
     lastRun.sent = true;
 }
 
@@ -626,6 +628,7 @@ void App::update(double time, float dt, const Controls& controls, const UiInput&
     now = time;
     online.update(time);
     updateOnline();
+    updateReference();
     race.lightDecor = settings.effectiveQuality() == 0;
     // Travail en attente : le message de chargement a eu une image pour
     // s'afficher, on peut bloquer.
@@ -791,7 +794,8 @@ void App::update(double time, float dt, const Controls& controls, const UiInput&
                     lastRun.journal = race.finishedReplay();
                     if (race.config.track == sim::kCustomTrack) {
                         lastRun.partition = music::pack(sim::song(sim::kCustomTrack));
-                        lastRun.title = sim::trackInfo(sim::kCustomTrack).name;
+                        lastRun.title = songs.loadedTitle;
+                        lastRun.fingerprint = songs.loadedFingerprint;
                     }
                     if (online.signedIn() && online.publish) publishLastRun();
                 }

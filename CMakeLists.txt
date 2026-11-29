@@ -60,7 +60,15 @@ FetchContent_Declare(minimp4
   URL ${GH}/lieff/minimp4/archive/65fab0a062c3cd5befd98ecbaa890108cd45c226.tar.gz
   URL_HASH SHA256=da162001d8b48557c9d8cb5bc34f4cecd0f67e5e81a59236057c58c6dbca3ae9
   SOURCE_SUBDIR _none)
-FetchContent_MakeAvailable(vulkan_headers volk vma glm stb dr_libs faad2 minimp4)
+# Empreinte acoustique des morceaux du joueur, pour reconnaître un même morceau
+# quel que soit son encodage : Chromaprint (MIT) et KissFFT (BSD). Le
+# rééchantillonneur d'FFmpeg qu'il embarque n'est pas compilé : le jeu lui
+# donne directement du 11 025 Hz.
+FetchContent_Declare(chromaprint
+  URL ${GH}/acoustid/chromaprint/archive/refs/tags/v1.6.2.tar.gz
+  URL_HASH SHA256=7f92ea1141429b43f695a1ba56d5058132f89fae5f137ce705afc57734f6b5fa
+  SOURCE_SUBDIR _none)
+FetchContent_MakeAvailable(vulkan_headers volk vma glm stb dr_libs faad2 minimp4 chromaprint)
 
 # SDL est compilé avec le jeu sur Android, et sur Linux quand le système ne
 # fournit pas SDL3 : l'exécutable l'embarque alors en statique.
@@ -127,6 +135,23 @@ set_target_properties(faad2 PROPERTIES POSITION_INDEPENDENT_CODE ON)
 if(NOT WIN32)
   target_link_libraries(faad2 PUBLIC m)
 endif()
+
+set(CP ${chromaprint_SOURCE_DIR}/src)
+add_library(chromaprint STATIC
+  ${CP}/chromaprint.cpp ${CP}/audio_processor.cpp ${CP}/chroma.cpp ${CP}/chroma_resampler.cpp
+  ${CP}/chroma_filter.cpp ${CP}/spectrum.cpp ${CP}/fft.cpp ${CP}/fingerprinter.cpp
+  ${CP}/image_builder.cpp ${CP}/simhash.cpp ${CP}/silence_remover.cpp
+  ${CP}/fingerprint_calculator.cpp ${CP}/fingerprint_compressor.cpp
+  ${CP}/fingerprint_decompressor.cpp ${CP}/fingerprinter_configuration.cpp
+  ${CP}/fingerprint_matcher.cpp ${CP}/utils/base64.cpp ${CP}/fft_lib_kissfft.cpp
+  ${CP}/3rdparty/kissfft/kiss_fft.c ${CP}/3rdparty/kissfft/kiss_fftr.c)
+file(WRITE ${CMAKE_BINARY_DIR}/chromaprint/config.h "#define HAVE_ROUND 1\n#define HAVE_LRINTF 1\n#define USE_KISSFFT 1\n")
+target_include_directories(chromaprint PRIVATE ${CMAKE_BINARY_DIR}/chromaprint ${CP} ${CP}/3rdparty/kissfft)
+target_include_directories(chromaprint SYSTEM PUBLIC ${CP})
+target_compile_definitions(chromaprint PRIVATE HAVE_CONFIG_H _USE_MATH_DEFINES __STDC_LIMIT_MACROS __STDC_CONSTANT_MACROS kiss_fft_scalar=float)
+target_compile_definitions(chromaprint PUBLIC CHROMAPRINT_NODLL)
+target_compile_options(chromaprint PRIVATE -w)
+set_target_properties(chromaprint PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # Shaders : GLSL compilé en SPIR-V au build, puis inclus dans le binaire sous
 # forme de tableaux C. Aucun fichier de shader à charger à l'exécution.
@@ -214,9 +239,9 @@ target_compile_options(music PRIVATE -Wall -Wextra -fno-exceptions -fno-rtti)
 set_target_properties(music PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # Décodage des fichiers audio, à part : il dépend de stb_vorbis.
-add_library(music_decode STATIC src/music/decode.cpp)
+add_library(music_decode STATIC src/music/decode.cpp src/music/fingerprint.cpp)
 target_include_directories(music_decode SYSTEM PRIVATE ${stb_SOURCE_DIR} ${dr_libs_SOURCE_DIR})
-target_link_libraries(music_decode PUBLIC music PRIVATE third_party faad2)
+target_link_libraries(music_decode PUBLIC music PRIVATE third_party faad2 chromaprint)
 target_compile_options(music_decode PRIVATE -Wall -Wextra -fno-exceptions -fno-rtti)
 set_target_properties(music_decode PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
@@ -233,7 +258,7 @@ if(NOT ANDROID)
   add_test(NAME core COMMAND core_tests)
   add_executable(music_tests tests/music_tests.cpp)
   target_link_libraries(music_tests PRIVATE music music_decode)
-  target_compile_definitions(music_tests PRIVATE SOUNDWAVE_TEST_DATA="${CMAKE_SOURCE_DIR}/tests/data")
+  target_compile_definitions(music_tests PRIVATE SOUNDWAVE_TEST_DATA="${CMAKE_SOURCE_DIR}/tests/data" SOUNDWAVE_ASSETS="${CMAKE_SOURCE_DIR}/assets")
   add_test(NAME music COMMAND music_tests)
   # Une course enregistrée doit toujours redonner le même résultat. Si ce test
   # échoue, un changement modifie l'issue des courses : augmenter

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/http.h"
+#include "core/json.h"
 #include "game/signin.h"
 
 #include <cstdint>
@@ -51,7 +52,9 @@ struct BoardView {
 
 // Ce qu'est devenue la dernière course envoyée.
 struct SubmitStatus {
-    enum State : uint8_t { None, Pending, Done, Unranked, Rejected } state = None;
+    // Reference : le morceau du joueur a déjà une partition de référence, que
+    // la course n'a pas prise ; la suivante la prendra.
+    enum State : uint8_t { None, Pending, Done, Unranked, Rejected, Reference } state = None;
     bool best = false; // elle bat le record du joueur
     int position = 0;  // place au classement mondial, 0 si inconnue
 };
@@ -101,9 +104,24 @@ class Online {
     void requestBoard(const BoardQuery& query);
     const BoardView& board() const { return board_; }
 
-    // Course solo terminée : journal, et partition s'il s'agit d'un morceau du
-    // joueur, que le serveur peut ne pas encore connaître.
-    void submit(const std::vector<uint8_t>& journal, const std::vector<uint8_t>& partition, const std::string& title);
+    // Partition de référence d'un morceau du joueur, cherchée par son
+    // empreinte acoustique. `localHash` désigne la partition analysée sur cet
+    // appareil, qu'elle remplace.
+    struct SongReference {
+        enum State : uint8_t { None, Searching, Ready, Unknown, Failed } state = None;
+        std::string localHash;
+        std::string hash, title;
+        std::vector<uint8_t> partition;
+    };
+    // Connecté seulement : l'empreinte dit ce qu'écoute le joueur.
+    void matchSong(const std::string& localHash, const std::vector<uint32_t>& fingerprint, float duration);
+    const SongReference& reference() const { return reference_; }
+
+    // Course solo terminée : journal, et pour un morceau du joueur, sa
+    // partition, son empreinte acoustique et le titre de ses étiquettes, que
+    // le serveur peut ne pas encore connaître.
+    void submit(const std::vector<uint8_t>& journal, const std::vector<uint8_t>& partition, const std::string& title,
+                const std::vector<uint32_t>& fingerprint);
     const SubmitStatus& lastSubmit() const { return submit_; }
     int queued() const { return static_cast<int>(queue_.size()); }
 
@@ -117,6 +135,7 @@ class Online {
         std::vector<uint8_t> journal;
         std::vector<uint8_t> partition;
         std::string title;
+        std::vector<uint8_t> fingerprint; // entiers de 32 bits, petit-boutistes
         bool latest = false; // la dernière course envoyée, celle de l'écran d'arrivée
     };
 
@@ -128,6 +147,8 @@ class Online {
     std::string error_;
     BoardView board_;
     AuthConfig authConfig_;
+    SongReference reference_;
+    void fetchReference(const std::string& localHash, const core::Json& ref);
     int boardSerial_ = 0;
     SubmitStatus submit_;
     std::vector<Pending> queue_;

@@ -44,10 +44,13 @@ Les requêtes du joueur portent `Authorization: Bearer <jeton de session>`. Les 
 | `DELETE /v1/me` | efface le compte, ses sessions et ses courses |
 | `GET /v1/songs/{hash}` | un morceau connu : `{builtin, title, duration}` |
 | `GET /v1/songs/{hash}/partition` | sa partition |
-| `PUT /v1/songs/{hash}/partition?title=...` | enregistre la partition d'un morceau perso, contrôlée par le vérificateur |
+| `POST /v1/songs/match` | `{fingerprint, duration}` : partition de référence d'un morceau perso, reconnu par son empreinte acoustique, `{hash, title, duration}` ou 404. Joueurs connectés seulement |
+| `PUT /v1/songs/{hash}/partition` | `{partition, fingerprint, title}` : enregistre un morceau perso, partition contrôlée par le vérificateur. 409 `reference_exists` avec la `reference` si l'empreinte désigne un morceau déjà connu |
 | `POST /v1/runs` | le journal d'une course, en binaire ; en-têtes facultatifs `X-Soundwave-Platform` et `X-Soundwave-Version`. Réponse : `{result, best, position}` ; 409 `unknown_song` si la partition manque ; 422 `unranked` hors configuration standard (trois adversaires aux personnalités variées, départ arrêté), 422 `rejected` si le vérificateur refuse le journal |
 | `GET /v1/boards/{hash}` | un classement : `rules`, `difficulty` (2 par défaut), `ship` (-1 : tous), `country` ou `continent`, `limit`, `offset`. Réponse : `{entries, me}` |
 | `DELETE /v1/admin/runs/{id}` | administration : retire une course |
+| `PATCH /v1/admin/songs/{hash}` | administration : `{title}`, renomme un morceau perso |
+| `DELETE /v1/admin/songs/{hash}` | administration : retire un morceau perso et ses courses |
 | `POST /v1/admin/players/{id}/ban` | administration : suspend un joueur ; `?lift` pour lever |
 | `DELETE /v1/admin/players/{id}` | administration : efface un compte |
 | `GET /v1/admin/deletion-requests` | administration : demandes de suppression faites sans code |
@@ -55,6 +58,17 @@ Les requêtes du joueur portent `Authorization: Bearer <jeton de session>`. Les 
 | `GET /compte/suppression` | page web de suppression, exigée par Google Play : avec le pseudo et le code de suppression que montre le jeu, le compte est effacé aussitôt ; sans code, une demande est gardée et traitée à la main après vérification auprès du demandeur |
 
 Les continents sont AF, AN, AS, EU, NA (Amérique centrale et Caraïbes comprises), OC et SA.
+
+## Morceaux du joueur
+
+L'analyse d'un même fichier ne donne pas exactement la même partition sur téléphone et sur ordinateur, et deux encodages d'un même morceau en donnent deux autres. Pour qu'un morceau n'ait qu'un classement, le jeu calcule son empreinte acoustique avec [Chromaprint](https://acoustid.org/chromaprint), sur ses deux premières minutes, et le serveur la compare à celles des morceaux qu'il connaît (`internal/match`) :
+
+- s'il le reconnaît, le jeu télécharge sa partition de référence et court dessus ;
+- sinon, la partition du premier joueur devient la référence, avec le titre de ses étiquettes.
+
+Deux empreintes désignent le même morceau quand moins de 20 % de leurs bits diffèrent, au meilleur décalage. Mesuré sur les morceaux livrés : au plus 4,4 % entre deux versions d'un même morceau (MP3, AAC, Ogg, coupé de 1,5 s, baissé de 6 dB), au moins 39,7 % entre deux morceaux différents.
+
+Le titre vient des seules étiquettes du fichier, jamais de son nom, qui peut contenir n'importe quoi de personnel ; vide s'il n'y en a pas. L'audio ne quitte jamais l'appareil. L'empreinte, qui dit ce qu'écoute le joueur, ne part que s'il est connecté et publie ses courses. `build/analyze morceau.mp3 --fingerprint empreinte.bin` la calcule comme le jeu.
 
 ## Déployer sur Dokku
 

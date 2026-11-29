@@ -24,6 +24,7 @@ import (
 
 	"github.com/bornholm/soundwave/server/internal/auth"
 	"github.com/bornholm/soundwave/server/internal/geo"
+	"github.com/bornholm/soundwave/server/internal/match"
 	"github.com/bornholm/soundwave/server/internal/replay"
 	"github.com/bornholm/soundwave/server/internal/store"
 	"github.com/bornholm/soundwave/server/internal/verify"
@@ -56,6 +57,10 @@ type Server struct {
 	TrustedProxies []netip.Prefix
 
 	limits limiter
+	// Sérialise la reconnaissance et l'ajout des morceaux du joueur : deux
+	// joueurs qui envoient en même temps le même morceau inconnu ne créent
+	// pas deux références.
+	songMu sync.Mutex
 }
 
 func (s *Server) now() time.Time {
@@ -77,9 +82,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/songs/{hash}", s.getSong)
 	mux.HandleFunc("GET /v1/songs/{hash}/partition", s.getPartition)
 	mux.HandleFunc("PUT /v1/songs/{hash}/partition", s.withPlayer(s.putPartition))
+	mux.HandleFunc("POST /v1/songs/match", s.withPlayer(s.matchSong))
 	mux.HandleFunc("POST /v1/runs", s.withPlayer(s.postRun))
 	mux.HandleFunc("GET /v1/boards/{hash}", s.getBoard)
 	mux.HandleFunc("DELETE /v1/admin/runs/{id}", s.withAdmin(s.adminDeleteRun))
+	mux.HandleFunc("PATCH /v1/admin/songs/{hash}", s.withAdmin(s.adminRenameSong))
+	mux.HandleFunc("DELETE /v1/admin/songs/{hash}", s.withAdmin(s.adminDeleteSong))
 	mux.HandleFunc("POST /v1/admin/players/{id}/ban", s.withAdmin(s.adminBan))
 	mux.HandleFunc("DELETE /v1/admin/players/{id}", s.withAdmin(s.adminDeletePlayer))
 	mux.HandleFunc("GET /v1/admin/deletion-requests", s.withAdmin(s.adminDeletionRequests))
@@ -393,8 +401,51 @@ func (s *Server) getPartition(w http.ResponseWriter, r *http.Request) {
 	w.Write(p)
 }
 
-// putPartition enregistre la partition d'un morceau du joueur, désignée par
-// son empreinte. Elle est contrôlée par le vérificateur avant d'être gardée.
+// songTitle nettoie le titre d'un morceau du joueur : celui de ses
+// étiquettes, jamais le nom de son fichier, que le jeu n'envoie pas.
+func songTitle(title string) string {
+	title = strings.Join(strings.Fields(strings.ToValidUTF8(title, "")), " ")
+	if utf8.RuneCountInString(title) > 80 {
+		title = string([]rune(title)[:80])
+	}
+	return title
+}
+
+// reference cherche un morceau du joueur déjà connu dont l'empreinte est
+// celle-ci. Appelée sous songMu.
+func (s *Server) reference(ctx context.Context, fingerprint []uint32, duration float64) (store.Song, bool, error) {
+	near, err := s.Store.SongsNear(ctx, duration, match.DurationTolerance)
+	if err != nil {
+		return store.Song{}, false, err
+	}
+	best, found := 1.0, store.Song{}
+	for _, song := range near {
+		other, err := match.Decode(song.Fingerprint)
+		if err != nil {
+			continue
+		}
+		if d := match.Distance(fingerprint, other); d < best {
+			best, found = d, song
+		}
+	}
+	return found, best < match.Threshold, nil
+}
+
+type songReference struct {
+	Hash     string  `json:"hash"`
+	Title    string  `json:"title"`
+	Duration float64 `json:"duration"`
+}
+
+func referenceOf(song store.Song) songReference {
+	return songReference{Hash: hex.EncodeToString(song.Hash), Title: song.Title, Duration: song.Duration}
+}
+
+// putPartition enregistre un morceau du joueur : sa partition, désignée par
+// son empreinte SHA-256, son empreinte acoustique et le titre de ses
+// étiquettes. La partition est contrôlée par le vérificateur. Si l'empreinte
+// acoustique désigne un morceau déjà connu, c'est sa partition qui fait
+// référence : 409 reference_exists, et le jeu la télécharge.
 func (s *Server) putPartition(w http.ResponseWriter, r *http.Request, p store.Player) {
 	hash, ok := parseHash(r)
 	if !ok {
@@ -405,21 +456,34 @@ func (s *Server) putPartition(w http.ResponseWriter, r *http.Request, p store.Pl
 		fail(w, http.StatusTooManyRequests, "rate_limited", "trop d'envois")
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxPartition+1))
-	if err != nil || len(body) > maxPartition {
+	var body struct {
+		Partition   []byte `json:"partition"`
+		Fingerprint []byte `json:"fingerprint"`
+		Title       string `json:"title"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 2*maxPartition)).Decode(&body); err != nil {
+		fail(w, http.StatusBadRequest, "bad_request", "corps invalide")
+		return
+	}
+	if len(body.Partition) > maxPartition {
 		fail(w, http.StatusRequestEntityTooLarge, "too_large", "partition trop grande")
 		return
 	}
-	sum := sha256.Sum256(body)
+	sum := sha256.Sum256(body.Partition)
 	if subtle.ConstantTimeCompare(sum[:], hash) != 1 {
 		fail(w, http.StatusBadRequest, "hash_mismatch", "l'empreinte ne correspond pas")
+		return
+	}
+	fingerprint, err := match.Decode(body.Fingerprint)
+	if err != nil {
+		fail(w, http.StatusBadRequest, "bad_fingerprint", err.Error())
 		return
 	}
 	if _, err := s.Store.Song(r.Context(), hash); err == nil {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	info, err := s.Replayer.Partition(r.Context(), body)
+	info, err := s.Replayer.Partition(r.Context(), body.Partition)
 	if errors.Is(err, verify.ErrRejected) {
 		fail(w, http.StatusUnprocessableEntity, "invalid_partition", err.Error())
 		return
@@ -427,16 +491,56 @@ func (s *Server) putPartition(w http.ResponseWriter, r *http.Request, p store.Pl
 		internal(w, r, err)
 		return
 	}
-	title := strings.TrimSpace(r.URL.Query().Get("title"))
-	if utf8.RuneCountInString(title) > 80 {
-		title = string([]rune(title)[:80])
+	s.songMu.Lock()
+	defer s.songMu.Unlock()
+	if ref, found, err := s.reference(r.Context(), fingerprint, info.Duration); err != nil {
+		internal(w, r, err)
+		return
+	} else if found {
+		writeJSON(w, http.StatusConflict, map[string]any{"code": "reference_exists", "error": "ce morceau a déjà une partition de référence", "reference": referenceOf(ref)})
+		return
 	}
-	song := store.Song{Hash: hash, Title: title, Duration: info.Duration}
-	if err := s.Store.AddSong(r.Context(), song, body, &p.ID, s.now()); err != nil {
+	song := store.Song{Hash: hash, Title: songTitle(body.Title), Duration: info.Duration, Fingerprint: body.Fingerprint}
+	if err := s.Store.AddSong(r.Context(), song, body.Partition, &p.ID, s.now()); err != nil {
 		internal(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusCreated)
+}
+
+// matchSong cherche la partition de référence d'un morceau du joueur par son
+// empreinte acoustique, avant la course. Réservé aux joueurs connectés : une
+// empreinte dit ce qu'écoute celui qui l'envoie.
+func (s *Server) matchSong(w http.ResponseWriter, r *http.Request, p store.Player) {
+	if !s.limits.allow("match:"+strconv.FormatInt(p.ID, 10), 60, time.Hour, s.now()) {
+		fail(w, http.StatusTooManyRequests, "rate_limited", "trop de demandes")
+		return
+	}
+	var body struct {
+		Fingerprint []byte  `json:"fingerprint"`
+		Duration    float64 `json:"duration"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body); err != nil || body.Duration <= 0 || body.Duration > 3600 {
+		fail(w, http.StatusBadRequest, "bad_request", "corps invalide")
+		return
+	}
+	fingerprint, err := match.Decode(body.Fingerprint)
+	if err != nil {
+		fail(w, http.StatusBadRequest, "bad_fingerprint", err.Error())
+		return
+	}
+	s.songMu.Lock()
+	ref, found, err := s.reference(r.Context(), fingerprint, body.Duration)
+	s.songMu.Unlock()
+	if err != nil {
+		internal(w, r, err)
+		return
+	}
+	if !found {
+		fail(w, http.StatusNotFound, "unknown_song", "morceau inconnu")
+		return
+	}
+	writeJSON(w, http.StatusOK, referenceOf(ref))
 }
 
 // --- Courses
@@ -586,6 +690,43 @@ func (s *Server) adminDeleteRun(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.Store.DeleteRun(r.Context(), id); errors.Is(err, store.ErrNotFound) {
 		fail(w, http.StatusNotFound, "not_found", "course introuvable")
+		return
+	} else if err != nil {
+		internal(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// adminRenameSong change le titre d'un morceau du joueur : {"title": "..."}.
+func (s *Server) adminRenameSong(w http.ResponseWriter, r *http.Request) {
+	hash, ok := parseHash(r)
+	var body struct {
+		Title *string `json:"title"`
+	}
+	if !ok || json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&body) != nil || body.Title == nil {
+		fail(w, http.StatusBadRequest, "bad_request", "empreinte ou titre invalide")
+		return
+	}
+	if err := s.Store.RenameSong(r.Context(), hash, songTitle(*body.Title)); errors.Is(err, store.ErrNotFound) {
+		fail(w, http.StatusNotFound, "not_found", "morceau du joueur introuvable")
+		return
+	} else if err != nil {
+		internal(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// adminDeleteSong retire un morceau du joueur et ses courses.
+func (s *Server) adminDeleteSong(w http.ResponseWriter, r *http.Request) {
+	hash, ok := parseHash(r)
+	if !ok {
+		fail(w, http.StatusBadRequest, "bad_hash", "empreinte invalide")
+		return
+	}
+	if err := s.Store.DeleteSong(r.Context(), hash); errors.Is(err, store.ErrNotFound) {
+		fail(w, http.StatusNotFound, "not_found", "morceau du joueur introuvable")
 		return
 	} else if err != nil {
 		internal(w, r, err)
