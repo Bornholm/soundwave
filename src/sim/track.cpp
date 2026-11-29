@@ -1,4 +1,5 @@
 #include "sim/track.h"
+#include "sim/fmath.h"
 
 #include "sim/content.h"
 #include "sim/generate.h"
@@ -168,7 +169,7 @@ void finishFrames(Track& track) {
         // Dans un virage à droite, la normale penche vers l'intérieur.
         // La vrille s'ajoute au dévers : même rotation autour de l'axe de la piste.
         const float angle = bank[i] + f.twist;
-        f.up = glm::normalize(flatUp * std::cos(angle) + flatRight * std::sin(angle));
+        f.up = glm::normalize(flatUp * detCos(angle) + flatRight * detSin(angle));
         f.right = glm::normalize(glm::cross(f.tangent, f.up));
     }
 }
@@ -357,7 +358,7 @@ Track generateTrack(const music::Partition& p, float halfWidth, uint32_t seed) {
             for (const Twist& tw : twists) taken = taken || std::abs(tw.start - t) < 18.0f;
             if (!taken && smoothDrive(p, t + 2.0f, 4.0f) > 0.75f) add(beatAfter(t, 0));
         }
-        std::sort(twists.begin(), twists.end(), [](const Twist& a, const Twist& b) { return a.start < b.start; });
+        std::stable_sort(twists.begin(), twists.end(), [](const Twist& a, const Twist& b) { return a.start < b.start; });
     }
     auto heightAt = [&](float time) {
         // L'énergie est lue sur les cinq secondes passées, jamais en avance :
@@ -398,14 +399,14 @@ Track generateTrack(const music::Partition& p, float halfWidth, uint32_t seed) {
         while (phrase + 1 < phrases.size() && time >= phrases[phrase].end) phrase++;
         const Phrase& ph = phrases[phrase];
         const float u = std::clamp((time - ph.start) / std::max(0.01f, ph.end - ph.start), 0.0f, 1.0f);
-        const float s = std::sin(kPi * std::clamp((u - 0.2f) / 0.6f, 0.0f, 1.0f));
+        const float s = detSin(kPi * std::clamp((u - 0.2f) / 0.6f, 0.0f, 1.0f));
         const float moved = pace * dt;
         heading += ph.amplitude * s * s * moved;
         // Les descentes sont bien plus raides que les montées : c'est dans
         // les passages intenses que la piste doit impressionner.
         const float wanted = std::clamp((target - height) / 280.0f, -0.32f, 0.13f);
         slope += (wanted - slope) * std::min(1.0f, moved / 150.0f);
-        const glm::vec3 dir = glm::normalize(glm::vec3(std::sin(heading), slope, -std::cos(heading)));
+        const glm::vec3 dir = glm::normalize(glm::vec3(detSin(heading), slope, -detCos(heading)));
         pos += dir * moved;
         height = pos.y;
         dist += moved;
@@ -416,7 +417,7 @@ Track generateTrack(const music::Partition& p, float halfWidth, uint32_t seed) {
     for (float d = 0.0f; d <= kTail; d += kStep) {
         dense.push_back({pos, endTime + d / pace, pace, length + d, heat * std::max(0.0f, 1.0f - d / 400.0f), endTwist});
         slope *= 0.9f;
-        pos += glm::normalize(glm::vec3(std::sin(heading), slope, -std::cos(heading))) * kStep;
+        pos += glm::normalize(glm::vec3(detSin(heading), slope, -detCos(heading))) * kStep;
     }
 
     Track track;
@@ -463,7 +464,13 @@ Track generateTrack(const music::Partition& p, float halfWidth, uint32_t seed) {
         const float third = track.halfWidth / 3.0f;
         track.features.push_back({FeatureType::Jump, at, 12.0f, static_cast<float>(lane - 1) * 2.0f * third, third});
     }
-    std::sort(track.features.begin(), track.features.end(), [](const Feature& a, const Feature& b) { return a.dist < b.dist; });
+    // Ordre total : deux barrières à la même distance doivent sortir dans le
+    // même ordre partout, quelle que soit la bibliothèque standard.
+    std::sort(track.features.begin(), track.features.end(), [](const Feature& a, const Feature& b) {
+        if (a.dist != b.dist) return a.dist < b.dist;
+        if (a.lateral != b.lateral) return a.lateral < b.lateral;
+        return static_cast<int>(a.type) < static_cast<int>(b.type);
+    });
     for (size_t i = 0; i < beats.size(); i++) {
         track.beats.push_back(beats[i].time);
         track.downbeats.push_back(beats[i].bar == 0);

@@ -152,6 +152,26 @@ jobs:
           path: dist/soundwave-windows-x86_64.zip
           if-no-files-found: error
 
+  # La simulation doit rendre le même résultat au bit près sur x86 et sur
+  # ARM : le serveur du classement rejoue les courses faites sur téléphone.
+  determinism:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Installer les outils
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang cmake ninja-build qemu-user-static
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018"
+
+      - name: Comparer x86 et ARM
+        env:
+          CC: clang
+          CXX: clang++
+        run: ANDROID_NDK="$ANDROID_HOME/ndk/27.2.12479018" tools/determinism/check.sh
+
   android:
     runs-on: ubuntu-24.04
     steps:

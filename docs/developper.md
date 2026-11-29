@@ -24,6 +24,22 @@ Essai d'une coupe entière en réseau, sans interface. Les deux instances encha�
 ./build/soundwave --headless --screen multi --join-auto --auto-play --frames 15000 --fps 30 --realtime --no-audio
 ```
 
+## Déterminisme
+
+La simulation (`src/sim`) rend le même résultat au bit près sur Linux, Windows et Android, x86 comme ARM : c'est ce qui permet au serveur du classement de rejouer une course faite sur un téléphone. Trois règles le garantissent :
+
+- `sim` est compilé avec `-ffp-contract=off`. Sans cette option, le compilateur ARM fusionne multiplications et additions, pas celui de x86, et l'écart, minuscule au départ, change l'issue d'une course de plusieurs secondes.
+- Pas de fonction de la bibliothèque mathématique dans `src/sim`, dont les résultats varient d'une plateforme à l'autre : `detSin` et `detCos` de `sim/fmath.h` remplacent `sin` et `cos`. La racine carrée, exacte par la norme, reste permise.
+- Les tris ont un ordre total : à égalité, `std::sort` ne range pas les éléments de la même façon selon la bibliothèque standard.
+
+L'analyse audio, elle, n'est pas déterministe d'une plateforme à l'autre. Deux appareils ne courent la même piste que s'ils partent de la même partition.
+
+`tools/determinism/check.sh` compile un essai pour x86 et pour ARM, lance la version ARM sous `qemu-aarch64-static`, et compare les empreintes de la piste et d'une course entre IA sur quatre morceaux. Le job `determinism` de la CI le lance à chaque push.
+
+```sh
+ANDROID_NDK=~/Android/Sdk/ndk/27.2.12479018 tools/determinism/check.sh
+```
+
 ## Analyse d'un morceau
 
 `build/analyze` lit un fichier MP3, Ogg Vorbis, FLAC, WAV, M4A ou AAC et affiche ce que le jeu en tire : tempo, temps, attaques, sections.

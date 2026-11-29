@@ -5,6 +5,7 @@
 #include "game/score.h"
 #include "game/synth.h"
 #include "gfx/adaptive.h"
+#include "sim/fmath.h"
 #include "sim/track.h"
 #include "sim/generate.h"
 #include "sim/world.h"
@@ -942,7 +943,20 @@ void testScore() {
 
 } // namespace
 
+// Sinus et cosinus déterministes : assez précis pour remplacer ceux de la
+// bibliothèque mathématique, sur toute la plage que la piste utilise.
+void testDeterministicTrig() {
+    double worst = 0.0;
+    for (double x = -400.0; x <= 400.0; x += 0.0137) {
+        worst = std::max(worst, std::abs(sim::detSin(x) - std::sin(x)));
+        worst = std::max(worst, std::abs(sim::detCos(x) - std::cos(x)));
+    }
+    CHECK(worst < 1e-9);
+    CHECK(std::abs(sim::detSin(1.0f) - std::sin(1.0f)) < 1e-6f);
+}
+
 int main() {
+    testDeterministicTrig();
     testScore();
     testAdaptiveScale();
     testVersions();

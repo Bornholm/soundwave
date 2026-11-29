@@ -182,7 +182,11 @@ target_include_directories(sim PUBLIC src)
 target_link_libraries(sim PUBLIC music)
 target_include_directories(sim SYSTEM PUBLIC ${glm_SOURCE_DIR})
 target_compile_definitions(sim PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS GLM_ENABLE_EXPERIMENTAL)
-target_compile_options(sim PRIVATE -Wall -Wextra -fno-exceptions -fno-rtti)
+# Pas de multiplication-addition fusionnée : les processeurs ARM la font, pas
+# ceux de nos serveurs, et l'écart s'amplifie au fil d'une course. Sans elle, la
+# simulation rend le même résultat au bit près partout, ce qui permet au
+# serveur de rejouer une course faite sur un téléphone.
+target_compile_options(sim PRIVATE -Wall -Wextra -fno-exceptions -fno-rtti -ffp-contract=off)
 set_target_properties(sim PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # Réseau local : ne dépend que de la simulation et des sockets, POSIX ou

@@ -1,4 +1,5 @@
 #include "sim/world.h"
+#include "sim/fmath.h"
 
 #include <algorithm>
 #include <cmath>
@@ -438,7 +439,7 @@ Input autopilot(const World& world, int index, const Track& track, const AiProfi
     float limit = track.halfWidth - kShipHalfWidth - 1.5f;
     float line = ahead.curvature * profile.lineGain + laneOffset;
     if (profile.weave > 0.0f)
-        line += profile.weave * std::sin(static_cast<float>(world.time) * 0.9f +
+        line += profile.weave * detSin(static_cast<float>(world.time) * 0.9f +
                                          static_cast<float>(index) * 2.1f);
 
     // Réactions aux autres vaisseaux.
