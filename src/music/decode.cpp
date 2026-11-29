@@ -488,4 +488,38 @@ std::string titleOf(const unsigned char* data, size_t size) {
     return artist.empty() ? title : artist + " - " + title;
 }
 
+std::string titleOfFile(const ReadAt& read, uint64_t fileSize) {
+    // Les étiquettes ID3, Vorbis et FLAC sont au début du fichier.
+    std::vector<unsigned char> head(static_cast<size_t>(std::min<uint64_t>(fileSize, 256u * 1024u)));
+    head.resize(read(0, head.data(), head.size()));
+    const bool mp4 = head.size() >= 12 && !std::memcmp(head.data() + 4, "ftyp", 4);
+    if (!mp4) return titleOf(head.data(), head.size());
+    // M4A : les boîtes du premier niveau, d'en-tête en en-tête, jusqu'à moov.
+    uint64_t at = 0;
+    for (int boxes = 0; at + 8 <= fileSize && boxes < 64; boxes++) {
+        unsigned char h[16];
+        if (read(at, h, 8) != 8) break;
+        uint64_t length = read32be(h);
+        uint64_t header = 8;
+        if (length == 1) {
+            if (read(at + 8, h + 8, 8) != 8) break;
+            length = uint64_t(read32be(h + 8)) << 32 | read32be(h + 12);
+            header = 16;
+        } else if (length == 0) {
+            length = fileSize - at;
+        }
+        if (length < header || length > fileSize - at) break;
+        if (!std::memcmp(h + 4, "moov", 4)) {
+            if (length > 16u * 1024u * 1024u) break;
+            // Une boîte ftyp vide, puis moov : de quoi lire les étiquettes.
+            std::vector<unsigned char> buffer = {0, 0, 0, 8, 'f', 't', 'y', 'p'};
+            buffer.resize(8 + static_cast<size_t>(length));
+            if (read(at, buffer.data() + 8, static_cast<size_t>(length)) != length) break;
+            return titleOf(buffer.data(), buffer.size());
+        }
+        at += length;
+    }
+    return "";
+}
+
 } // namespace music

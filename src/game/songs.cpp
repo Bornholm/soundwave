@@ -140,14 +140,17 @@ std::string androidDisplayName(const std::string& uri) {
 #endif
 }
 
-// Titre lu dans les étiquettes du fichier, d'après son début. Vide s'il n'en a pas.
+// Titre lu dans les étiquettes du fichier. Vide s'il n'en a pas.
 std::string taggedTitle(const std::string& path) {
     SDL_IOStream* io = SDL_IOFromFile(path.c_str(), "rb");
     if (!io) return "";
-    std::vector<unsigned char> head(256 * 1024);
-    const size_t got = SDL_ReadIO(io, head.data(), head.size());
+    const Sint64 size = SDL_GetIOSize(io);
+    const std::string title = size <= 0 ? "" : music::titleOfFile([io](uint64_t offset, void* into, size_t bytes) -> size_t {
+        if (SDL_SeekIO(io, static_cast<Sint64>(offset), SDL_IO_SEEK_SET) < 0) return 0;
+        return SDL_ReadIO(io, into, bytes);
+    }, static_cast<uint64_t>(size));
     SDL_CloseIO(io);
-    return music::titleOf(head.data(), got);
+    return title;
 }
 
 std::string displayName(const std::string& file) {

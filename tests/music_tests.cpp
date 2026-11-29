@@ -225,6 +225,21 @@ void testAac() {
     std::fclose(file);
     const std::string title = music::titleOf(bytes.data(), bytes.size());
     CHECK(title == "Diapason - La", "titre « %s »", title.c_str());
+    // Lu par morceaux : la boîte moov peut être à la fin du fichier, après
+    // l'audio. la.m4a l'y a, la-debut.m4a au début.
+    for (const char* name : {"la.m4a", "la-debut.m4a"}) {
+        std::FILE* f = std::fopen((std::string(SOUNDWAVE_TEST_DATA) + "/" + name).c_str(), "rb");
+        CHECK(f != nullptr, "%s introuvable", name);
+        if (!f) continue;
+        std::fseek(f, 0, SEEK_END);
+        const long size = std::ftell(f);
+        const std::string t = music::titleOfFile([f](uint64_t offset, void* into, size_t n) -> size_t {
+            std::fseek(f, static_cast<long>(offset), SEEK_SET);
+            return std::fread(into, 1, n, f);
+        }, static_cast<uint64_t>(size));
+        std::fclose(f);
+        CHECK(t == "Diapason - La", "%s : titre « %s »", name, t.c_str());
+    }
     // Un fichier tronqué est refusé sans planter.
     music::Audio audio;
     std::string error;
