@@ -23,6 +23,10 @@ struct Race : sim::Session {
     // Client réseau : chaque pas passe par le code réseau, qui prédit et corrige.
     void (*clientTick)(void* user, Race& race, const sim::Input& local) = nullptr;
     void* clientUser = nullptr;
+    // Hôte d'une partie en réseau : pose les commandes des clients avant
+    // chaque pas.
+    void (*hostTick)(void* user, Race& race) = nullptr;
+    void* hostUser = nullptr;
 
     std::vector<glm::vec2> minimap;
     gfx::HudBatch hud;

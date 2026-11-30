@@ -30,6 +30,7 @@ import org.libsdl.app.SDLActivity;
 /** Activité unique du jeu. Tout le reste est en C++, chargé par SDL. */
 public class SoundwaveActivity extends SDLActivity {
     private WifiManager.MulticastLock multicastLock;
+    private WifiManager.WifiLock lowLatencyLock;
 
     @Override
     protected String[] getLibraries() {
@@ -96,6 +97,27 @@ public class SoundwaveActivity extends SDLActivity {
     }
 
     private static native void signInResult(String idToken, String error);
+
+    /**
+     * Appelé depuis le C++ pendant une partie en réseau : sans ce verrou, le
+     * Wi-Fi en économie d'énergie livre les paquets par rafales, toutes les
+     * centaines de millisecondes. Android ne l'honore qu'au premier plan.
+     */
+    public void setLowLatencyWifi(boolean on) {
+        if (lowLatencyLock == null) {
+            WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wifi == null) {
+                return;
+            }
+            lowLatencyLock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "soundwave");
+            lowLatencyLock.setReferenceCounted(false);
+        }
+        if (on && !lowLatencyLock.isHeld()) {
+            lowLatencyLock.acquire();
+        } else if (!on && lowLatencyLock.isHeld()) {
+            lowLatencyLock.release();
+        }
+    }
 
     /**
      * Appelé depuis le C++ : nom de fichier d'un document choisi dans le

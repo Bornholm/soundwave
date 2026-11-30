@@ -44,6 +44,8 @@ void clientTickThunk(void* user, Race& race, const sim::Input& local) {
     static_cast<net::Net*>(user)->clientTick(race, local);
 }
 
+void hostTickThunk(void* user, Race& race) { static_cast<net::Net*>(user)->hostFeed(race); }
+
 // Android filtre les paquets diffusés tant qu'aucune application n'a pris un
 // verrou multicast. Sans lui, un hôte sur téléphone reste invisible.
 void acquireMulticastLock() {
@@ -56,6 +58,27 @@ void acquireMulticastLock() {
     if (method) env->CallVoidMethod(activity, method);
     env->DeleteLocalRef(cls);
     env->DeleteLocalRef(activity);
+#endif
+}
+
+// Android : verrou Wi-Fi « faible latence », pris pendant une partie en
+// réseau, rendu en la quittant.
+void setLowLatencyWifi(bool on) {
+#ifdef __ANDROID__
+    static bool held = false;
+    if (held == on) return;
+    held = on;
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    jobject activity = static_cast<jobject>(SDL_GetAndroidActivity());
+    if (!env || !activity) return;
+    jclass cls = env->GetObjectClass(activity);
+    jmethodID method = env->GetMethodID(cls, "setLowLatencyWifi", "(Z)V");
+    if (method) env->CallVoidMethod(activity, method, static_cast<jboolean>(on));
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    env->DeleteLocalRef(cls);
+    env->DeleteLocalRef(activity);
+#else
+    (void)on;
 #endif
 }
 
@@ -304,6 +327,7 @@ void App::startAttract() {
     // Démonstration sans combat : un bouclier ou une vrille cacherait le vaisseau.
     for (int i = 0; i < config.racerCount; i++) config.racers[i].profile = 2;
     race.clientTick = nullptr;
+    race.hostTick = nullptr;
     race.init(config, 0);
     race.autopilot = true;
     race.orbit = true;
@@ -367,6 +391,7 @@ void App::startQuickRace(const RaceConfig& config, bool autopilot) {
     track = config.track;
     scoreSaved = false;
     race.clientTick = nullptr;
+    race.hostTick = nullptr;
     race.init(config, 0);
     race.autopilot = autopilot;
     race.orbit = false;
@@ -406,6 +431,7 @@ void App::setupTutorialScene() {
     personality = kept;
     config.difficulty = 2;
     race.clientTick = nullptr;
+    race.hostTick = nullptr;
     race.init(config, 0);
     race.autopilot = true;
     race.orbit = false;
@@ -618,6 +644,8 @@ void App::startHosted() {
     config = withOpponents(config, std::min(opponents, room));
     net.hostStart(config);
     startQuickRace(config, false);
+    race.hostTick = hostTickThunk;
+    race.hostUser = &net;
     lastSnapshotTick = 0;
 }
 
@@ -687,6 +715,8 @@ void App::update(double time, float dt, const Controls& controls, const UiInput&
 
     // Réseau : lit les paquets, puis réagit aux changements d'état.
     if (net.role == net::Role::Host) publishCup();
+    // Verrou Wi-Fi faible latence tant qu'une partie en réseau est ouverte.
+    setLowLatencyWifi(net.role != net::Role::Off);
     net.poll(now, inRace ? &race : nullptr);
     if (net.role == net::Role::Client) {
         receiveSong();

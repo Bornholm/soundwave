@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <vector>
 #include <string_view>
@@ -37,7 +38,11 @@ void pump(net::Net& host, net::Net& client, sim::Session* hs, sim::Session* cs, 
 
 // Joue une course complète entre un hôte et un client, avec la part de paquets
 // perdus donnée. Renvoie l'écart latéral moyen corrigé chez le client.
-void playRace(float dropRate, int latencyTicks) {
+struct Lag {
+    double delay = 0.0, jitter = 0.0, burst = 0.0;
+};
+
+void playRace(float dropRate, int latencyTicks, Lag lag = {}, const char* label = nullptr) {
     net::Net host, client;
     double now = 0.0;
     CHECK(host.host("Hote", 0, kTestPort));
@@ -72,6 +77,11 @@ void playRace(float dropRate, int latencyTicks) {
         ai.profile = profile;
     }
     host.dropRate = client.dropRate = dropRate;
+    for (net::Net* n : {&host, &client}) {
+        n->lagDelay = lag.delay;
+        n->lagJitter = lag.jitter;
+        n->lagBurst = lag.burst;
+    }
     sim::Session hostSession, clientSession;
     hostSession.start(config, 0);
     host.hostStart(config);
@@ -87,9 +97,9 @@ void playRace(float dropRate, int latencyTicks) {
 
     // Course. Le client prend `latencyTicks` pas d'avance sur l'hôte, comme
     // s'il y avait ce délai sur le réseau.
-    double correction = 0.0;
-    int corrections = 0;
-    float worstJump = 0.0f;
+    double correction = 0.0, along = 0.0, remote = 0.0;
+    int corrections = 0, bigJumps = 0;
+    float worstJump = 0.0f, worstAlong = 0.0f, worstRemote = 0.0f;
     const int steps = 60 * 125; // le morceau dure 100 secondes
     for (int t = 0; t < steps; t++) {
         now += sim::kFixedDt;
@@ -103,6 +113,7 @@ void playRace(float dropRate, int latencyTicks) {
         if (t >= latencyTicks) {
             std::this_thread::sleep_for(std::chrono::microseconds(150));
             host.poll(now, &hostSession);
+            host.hostFeed(hostSession);
             hostSession.tick(hostInput);
             if (hostSession.world.tick % 2 == 0) host.hostSendSnapshot(hostSession);
         }
@@ -113,6 +124,20 @@ void playRace(float dropRate, int latencyTicks) {
             float jump = std::abs(client.corrLateral[1]);
             correction += jump;
             worstJump = std::max(worstJump, jump);
+            // Recul ou avance du vaisseau local, et saut du vaisseau de l'hôte
+            // vu par le client.
+            const float a = std::abs(client.corrDist[1]), r = std::abs(client.corrDist[0]);
+            along += a;
+            remote += r;
+            worstAlong = std::max(worstAlong, a);
+            worstRemote = std::max(worstRemote, r);
+            if (a > 3.0f) {
+                bigJumps++;
+                if (std::getenv("NET_TRACE"))
+                    std::printf("  saut de %.1f m au pas %d : manques %d, sautées %d, cible %d, sonné %.2f\n", a, t, host.peers[0].starved + host.peers[1].starved,
+                                host.peers[0].skipped + host.peers[1].skipped, std::max(host.peers[0].target, host.peers[1].target),
+                                clientSession.world.vehicles[1].stunTime);
+            }
             corrections++;
         }
     }
@@ -121,10 +146,18 @@ void playRace(float dropRate, int latencyTicks) {
     // La prédiction du vaisseau local colle à l'hôte : les recalages restent
     // de l'ordre de quelques centimètres en moyenne.
     double mean = corrections ? correction / corrections : 99.0;
-    std::printf("perte %.0f %%, avance %d pas: %d recalages, écart latéral moyen %.3f m, "
-                "pire %.2f m\n",
-                dropRate * 100.0f, latencyTicks, corrections, mean, worstJump);
+    const double meanAlong = corrections ? along / corrections : 99.0, meanRemote = corrections ? remote / corrections : 99.0;
+    std::printf("%s perte %.0f %%, avance %d pas : %d recalages ; vaisseau local, écart latéral moyen %.3f m (pire %.2f), "
+                "longitudinal %.3f m (pire %.2f, %d sauts de plus de 3 m) ; vaisseau de l'hôte %.3f m (pire %.2f)\n",
+                label ? label : "", dropRate * 100.0f, latencyTicks, corrections, mean, worstJump, meanAlong, worstAlong, bigJumps, meanRemote,
+                worstRemote);
     CHECK(mean < 0.25);
+    // Avec le Wi-Fi d'un téléphone, le tampon de l'hôte absorbe les rafales :
+    // le vaisseau local ne recule ni n'avance plus à chaque recalage.
+    if (lag.burst > 0.0) {
+        CHECK(meanAlong < 0.1);
+        CHECK(bigJumps <= 2);
+    }
 
     // Les deux côtés racontent la même course.
     for (int i = 0; i < 4; i++) {
@@ -229,6 +262,8 @@ int main() {
     playRace(0.0f, 0);
     playRace(0.0f, 3);
     playRace(0.25f, 3);
+    // Wi-Fi de téléphone en économie d'énergie : latence, gigue, rafales.
+    playRace(0.03f, 6, {0.03, 0.04, 0.1}, "rafales Android :");
     if (failures == 0) std::printf("réseau: tous les tests passent\n");
     return failures == 0 ? 0 : 1;
 }

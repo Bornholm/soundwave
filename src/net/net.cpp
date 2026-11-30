@@ -3,6 +3,7 @@
 #include "net/sock.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -10,7 +11,7 @@ namespace net {
 
 namespace {
 
-const uint32_t kMagic = 0x41474141u; // "AAGA" : les vaisseaux portent leur vrille
+const uint32_t kMagic = 0x42474141u; // "AAGB" : commandes répétées et tampon de l'hôte
 constexpr double kTimeout = 5.0;      // secondes sans nouvelles avant de couper
 
 enum Type : uint8_t {
@@ -78,10 +79,13 @@ struct WireInput {
     float steer;
     uint8_t flags; // bit 0 bonus, 1 vrille à gauche, 2 vrille à droite
 };
+// Les dernières commandes du client, de la plus récente (seq) à la plus
+// ancienne : une commande perdue arrive avec le paquet suivant.
+constexpr int kInputRepeat = 8;
 struct InputPacket {
     Header h;
     uint32_t seq;
-    WireInput input;
+    WireInput inputs[kInputRepeat];
 };
 struct WireVehicle {
     float dist, lateral, lateralVel, speed, roll, finishTime, shieldTime, turboTime, stunTime, airTime;
@@ -243,6 +247,7 @@ void Net::close() {
         sock::close(sock);
     }
     sock = -1;
+    outbox_.clear();
     share.close();
     role = Role::Off;
     joined = false;
@@ -278,11 +283,34 @@ void Net::send(uint32_t ip, uint16_t port, const void* data, int size) {
         dropState = dropState * 1664525u + 1013904223u;
         if (static_cast<float>(dropState >> 8) / 16777216.0f < dropRate) return;
     }
+    if (lagDelay > 0.0 || lagJitter > 0.0 || lagBurst > 0.0) {
+        dropState = dropState * 1664525u + 1013904223u;
+        double at = now + lagDelay + lagJitter * (static_cast<double>(dropState >> 8) / 16777216.0);
+        if (lagBurst > 0.0) at = std::ceil(at / lagBurst) * lagBurst; // rafale suivante
+        const uint8_t* bytes = static_cast<const uint8_t*>(data);
+        outbox_.push_back({at, ip, port, std::vector<uint8_t>(bytes, bytes + size)});
+        return;
+    }
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = ip;
     addr.sin_port = port;
     sock::sendTo(sock, data, static_cast<size_t>(size), addr);
+}
+
+void Net::flushOutbox() {
+    if (outbox_.empty()) return;
+    // Dans l'ordre d'arrivée prévu : la gigue peut inverser deux envois.
+    std::stable_sort(outbox_.begin(), outbox_.end(), [](const Delayed& a, const Delayed& b) { return a.at < b.at; });
+    size_t sent = 0;
+    for (; sent < outbox_.size() && outbox_[sent].at <= now; sent++) {
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = outbox_[sent].ip;
+        addr.sin_port = outbox_[sent].port;
+        sock::sendTo(sock, outbox_[sent].data.data(), outbox_[sent].data.size(), addr);
+    }
+    outbox_.erase(outbox_.begin(), outbox_.begin() + static_cast<long>(sent));
 }
 
 void Net::discover(uint16_t port) {
@@ -376,10 +404,63 @@ void Net::hostStart(const sim::RaceConfig& config) {
     for (Peer& p : peers) {
         if (!p.active) continue;
         p.lastSeq = 0;
+        p.highest = 0;
+        p.fresh = true;
+        p.filling = true;
+        p.target = 2;
+        p.calm = 0;
+        p.applied = sim::Input{};
         packet.yourSlot = static_cast<int8_t>(p.slot);
         // Trois envois : UDP ne garantit pas l'arrivée, et les instantanés qui
         // suivent déclenchent de toute façon le démarrage chez un retardataire.
         for (int i = 0; i < 3; i++) send(p.ip, p.port, &packet, sizeof(packet));
+    }
+}
+
+void Net::hostFeed(sim::Session& session) {
+    constexpr int kMaxTarget = 12; // deux dixièmes de seconde
+    for (Peer& p : peers) {
+        if (!p.active || p.slot >= sim::kMaxVehicles || p.fresh) continue;
+        const uint32_t next = p.lastSeq + 1;
+        const int backlog = static_cast<int>(p.highest - p.lastSeq);
+        if (backlog <= 0) {
+            // Plus rien d'avance : la commande précédente tient lieu, et le
+            // tampon grandit pour la prochaine rafale.
+            if (!p.filling) p.target = std::min(p.target + 1, kMaxTarget);
+            p.starved++;
+            p.filling = true;
+            p.calm = 0;
+        } else if (p.filling && backlog < p.target) {
+            // Le tampon se remplit : on attend encore.
+        } else {
+            p.filling = false;
+            uint32_t seq = next;
+            // Chaque commande sautée décale la course du client d'un pas : on
+            // n'en saute jamais plus d'une à la fois, et seulement quand le
+            // tampon garde nettement plus d'avance qu'il n'en faut.
+            if (backlog > p.target + 6) {
+                seq++; // surplus soudain : on rattrape d'un pas à chaque pas
+                p.skipped++;
+            }
+            const int i = static_cast<int>(seq % kHistory);
+            if (p.inputSeq[i] == seq) p.applied = p.inputs[i]; // perdue : la précédente tient lieu
+            p.lastSeq = seq;
+            // Réseau régulier : si le tampon n'est jamais descendu sous deux
+            // commandes d'avance en cinq secondes, il rétrécit d'une.
+            const int left = static_cast<int>(p.highest - p.lastSeq);
+            p.minBacklog = p.calm == 0 ? left : std::min(p.minBacklog, left);
+            if (++p.calm > 300) {
+                if (p.minBacklog >= 2 && p.target > 1) {
+                    p.target--;
+                    p.lastSeq++;
+                    const int j = static_cast<int>(p.lastSeq % kHistory);
+                    if (p.inputSeq[j] == p.lastSeq) p.applied = p.inputs[j];
+                    p.skipped++;
+                }
+                p.calm = 0;
+            }
+        }
+        session.remoteInputs[p.slot] = p.applied;
     }
 }
 
@@ -501,7 +582,10 @@ void Net::clientTick(sim::Session& session, const sim::Input& local) {
     packet.h = Header{};
     packet.h.type = kInput;
     packet.seq = seq;
-    packet.input = packInput(local);
+    for (int k = 0; k < kInputRepeat; k++) {
+        const uint32_t at = seq - static_cast<uint32_t>(k);
+        packet.inputs[k] = at > 0 ? packInput(history[at % kHistory]) : WireInput{};
+    }
     send(hostIp, hostPort, &packet, sizeof(packet));
     session.tick(local);
 }
@@ -509,6 +593,7 @@ void Net::clientTick(sim::Session& session, const sim::Input& local) {
 void Net::poll(double time, sim::Session* session) {
     now = time;
     if (sock < 0) return;
+    flushOutbox();
     share.pump();
 
     uint8_t buffer[1500];
@@ -550,12 +635,25 @@ void Net::poll(double time, sim::Session* session) {
             } else if (h.type == kInput && peer && session && sized(sizeof(InputPacket))) {
                 InputPacket in;
                 std::memcpy(&in, buffer, sizeof(in));
-                // Un paquet arrivé en retard ne remplace pas une commande plus récente.
-                if (in.seq > peer->lastSeq) {
-                    peer->lastSeq = in.seq;
-                    if (peer->slot < sim::kMaxVehicles)
-                        session->remoteInputs[peer->slot] = unpackInput(in.input);
+                // Première commande de la course : la lecture part de la plus
+                // ancienne que porte le paquet.
+                if (peer->fresh && in.seq > 0) {
+                    peer->fresh = false;
+                    peer->lastSeq = in.seq > static_cast<uint32_t>(kInputRepeat) ? in.seq - kInputRepeat : 0;
+                    peer->highest = peer->lastSeq;
                 }
+                // Range chaque commande portée, sauf celles déjà appliquées ou
+                // trop anciennes pour le tampon.
+                for (int k = 0; k < kInputRepeat; k++) {
+                    const uint32_t at = in.seq - static_cast<uint32_t>(k);
+                    if (in.seq < static_cast<uint32_t>(k) || at <= peer->lastSeq || in.seq - at >= static_cast<uint32_t>(kHistory)) continue;
+                    peer->inputs[at % kHistory] = unpackInput(in.inputs[k]);
+                    peer->inputSeq[at % kHistory] = at;
+                }
+                // Un client très en avance (plus d'un tampon) repart de sa
+                // commande la plus récente.
+                if (in.seq > peer->lastSeq + static_cast<uint32_t>(kHistory) - 1) peer->lastSeq = in.seq - kInputRepeat;
+                peer->highest = std::max(peer->highest, in.seq);
             } else if (h.type == kLeave && peer) {
                 peer->lastHeard = -1e9; // traité comme un délai dépassé, plus bas
             }

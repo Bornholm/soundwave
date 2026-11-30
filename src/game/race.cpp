@@ -289,6 +289,7 @@ void Race::update(float dt, const Controls& input) {
                 }
                 replay.inputs.push_back(local);
             }
+            if (hostTick) hostTick(hostUser, *this);
             tick(local);
         }
         accumulator -= sim::kFixedDt;

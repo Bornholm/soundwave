@@ -4,6 +4,7 @@
 #include "sim/session.h"
 
 #include <cstdint>
+#include <vector>
 
 namespace net {
 
@@ -47,6 +48,10 @@ struct Net {
     // Perte de paquets simulée, pour les tests : part des envois abandonnés.
     float dropRate = 0.0f;
     uint32_t dropState = 0x2545F491u;
+    // Réseau simulé, pour les tests : délai fixe, gigue aléatoire, et livraison
+    // par rafales à cet intervalle, comme le Wi-Fi d'un téléphone en économie
+    // d'énergie. En secondes ; zéro partout : envoi direct.
+    double lagDelay = 0.0, lagJitter = 0.0, lagBurst = 0.0;
 
     // --- Hôte
     struct Peer {
@@ -55,8 +60,21 @@ struct Net {
         uint16_t port = 0; // ordre réseau
         int slot = 0;
         double lastHeard = 0.0;
-        uint32_t lastSeq = 0;
+        uint32_t lastSeq = 0; // dernière commande appliquée par l'hôte
         uint64_t songReady = 0; // morceau que ce joueur a reçu et préparé
+        // Tampon des commandes reçues, rangées par numéro : l'hôte en applique
+        // une par pas, dans l'ordre, comme le client les a jouées. Il absorbe
+        // les rafales du Wi-Fi des téléphones.
+        sim::Input inputs[kHistory];
+        uint32_t inputSeq[kHistory] = {}; // numéro de la commande rangée à cette place
+        uint32_t highest = 0;              // plus haut numéro reçu
+        bool fresh = true;                 // aucune commande reçue depuis le départ
+        bool filling = true;               // le tampon se remplit avant d'être lu
+        int target = 2;                    // commandes à garder d'avance
+        int calm = 0;                      // pas sans manque, pour réduire le tampon
+        int minBacklog = 0;                // plus petite avance sur cette période
+        sim::Input applied;                // dernière commande appliquée
+        int starved = 0, skipped = 0;      // pour les essais : pas sans commande, commandes sautées
     };
     Peer peers[sim::kMaxVehicles];
     // Joueurs humains présents dans le salon. L'emplacement 0 est l'hôte.
@@ -118,6 +136,8 @@ struct Net {
 
     // Hôte : démarre la course pour tout le monde avec cette configuration.
     void hostStart(const sim::RaceConfig& config);
+    // Hôte : avant chaque pas de course, pose la commande de chaque client.
+    void hostFeed(sim::Session& session);
     void hostSendSnapshot(const sim::Session& session);
     void hostBackToLobby();
 
@@ -127,6 +147,14 @@ struct Net {
     bool connected() const;
 
   private:
+    struct Delayed {
+        double at;
+        uint32_t ip;
+        uint16_t port;
+        std::vector<uint8_t> data;
+    };
+    std::vector<Delayed> outbox_; // envois retenus par le réseau simulé
+    void flushOutbox();
     void send(uint32_t ip, uint16_t port, const void* data, int size);
     void hostSendLobby();
     void reconcile(sim::Session& session, const void* snapshot);
