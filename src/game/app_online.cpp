@@ -586,7 +586,7 @@ void App::drawBoard() {
     q.offset = boardPage * 10;
     // Un classement en échec (réseau, trop de demandes) est redemandé toutes
     // les cinq secondes.
-    const bool retry = b.failed && now - boardSentAt > 5.0;
+    const bool retry = b.failed && b.retry && now - boardSentAt > 5.0;
     if (!boardRequested || !(q == boardQuery) || retry) {
         boardQuery = q;
         boardRequested = true;

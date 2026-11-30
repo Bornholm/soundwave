@@ -334,6 +334,8 @@ void Online::requestBoard(const BoardQuery& query) {
         const core::Json j = core::Json::parse(res.text(), &ok);
         if (!res.ok() || !ok) {
             board_.failed = true;
+            // Nouvelle tentative seulement pour un échec passager.
+            board_.retry = !ok || res.status == 0 || res.status == 429 || res.status >= 500;
             return;
         }
         board_.total = j["total"].asInt();
@@ -362,7 +364,8 @@ void Online::requestStats(const std::vector<std::string>& hashes) {
         if (!res.ok() || !ok) {
             // Seul un échec passager vaut une nouvelle tentative : réseau,
             // trop de demandes, panne du serveur. Un refus ne changerait pas.
-            statsFailed_ = res.status == 0 || res.status == 429 || res.status >= 500;
+            // Une réponse illisible l'est aussi, sans doute tronquée en route.
+            statsFailed_ = !ok || res.status == 0 || res.status == 429 || res.status >= 500;
             return;
         }
         const core::Json& stats = j["stats"];

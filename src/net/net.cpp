@@ -410,6 +410,9 @@ void Net::hostStart(const sim::RaceConfig& config) {
         p.target = 2;
         p.calm = 0;
         p.applied = sim::Input{};
+        // Le client repart de la commande 1 : rien de la course précédente
+        // ne doit passer pour une commande de celle-ci.
+        std::fill(std::begin(p.inputSeq), std::end(p.inputSeq), 0u);
         packet.yourSlot = static_cast<int8_t>(p.slot);
         // Trois envois : UDP ne garantit pas l'arrivée, et les instantanés qui
         // suivent déclenchent de toute façon le démarrage chez un retardataire.
@@ -583,8 +586,8 @@ void Net::clientTick(sim::Session& session, const sim::Input& local) {
     packet.h.type = kInput;
     packet.seq = seq;
     for (int k = 0; k < kInputRepeat; k++) {
-        const uint32_t at = seq - static_cast<uint32_t>(k);
-        packet.inputs[k] = at > 0 ? packInput(history[at % kHistory]) : WireInput{};
+        // Avant la première commande de la course : une commande neutre.
+        packet.inputs[k] = static_cast<uint32_t>(k) < seq ? packInput(history[(seq - static_cast<uint32_t>(k)) % kHistory]) : WireInput{};
     }
     send(hostIp, hostPort, &packet, sizeof(packet));
     session.tick(local);

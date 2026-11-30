@@ -47,6 +47,7 @@ struct BoardView {
     BoardQuery query;
     bool loading = false;
     bool failed = false;
+    bool retry = false; // l'échec est passager : réseau, trop de demandes, panne
     std::vector<OnlineEntry> entries;
     bool hasMe = false;
     OnlineEntry me;

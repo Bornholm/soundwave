@@ -67,14 +67,15 @@ void setLowLatencyWifi(bool on) {
 #ifdef __ANDROID__
     static bool held = false;
     if (held == on) return;
-    held = on;
     JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
     jobject activity = static_cast<jobject>(SDL_GetAndroidActivity());
     if (!env || !activity) return;
     jclass cls = env->GetObjectClass(activity);
     jmethodID method = env->GetMethodID(cls, "setLowLatencyWifi", "(Z)V");
     if (method) env->CallVoidMethod(activity, method, static_cast<jboolean>(on));
+    // Noté seulement si l'appel a abouti : sinon, l'image suivante réessaie.
     if (env->ExceptionCheck()) env->ExceptionClear();
+    else if (method) held = on;
     env->DeleteLocalRef(cls);
     env->DeleteLocalRef(activity);
 #else
