@@ -1,0 +1,2 @@
+• Multijoueur : la recherche de parties passe mieux sur les réseaux Wi-Fi qui bloquaient la découverte de l'hôte.
+• Classement : un classement injoignable est redemandé de lui-même, sans changer de réglage.

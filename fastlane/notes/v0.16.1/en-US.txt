@@ -1,0 +1,2 @@
+• Multiplayer: finding games works better on Wi-Fi networks that used to hide the host.
+• Leaderboard: an unreachable leaderboard is fetched again on its own, without changing any setting.
