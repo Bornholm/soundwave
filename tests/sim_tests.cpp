@@ -616,6 +616,61 @@ sim::Vehicle driveTo(const sim::Track& track, sim::Vehicle v, float until) {
     return world.vehicles[0];
 }
 
+// Après un coup d'arme encaissé, trois secondes d'immunité aux armes : un
+// second tir traverse, une mine reste en place. Les barrières frappent
+// toujours.
+void testImmunity() {
+    sim::Track track = flatTrack();
+    sim::World world;
+    world.ownClock = true; // pas d'élastique : ces tests mesurent la physique seule
+    world.count = 2;
+    world.vehicles[0].dist = 100.0f;
+    world.vehicles[0].lateral = 8.0f;
+    world.vehicles[1].dist = 300.0f;
+    world.vehicles[0].speed = world.vehicles[1].speed = sim::kCruiseSpeed;
+    sim::Input inputs[2];
+    sim::Vehicle& target = world.vehicles[1];
+    auto shoot = [&](int slot) {
+        world.missiles[slot] = {true, sim::MissileKind::Shot, 0, target.dist - 20.0f, target.lateral, target.speed + 300.0f, 3.0f, 0};
+    };
+    auto run = [&](int steps) {
+        for (int s = 0; s < steps; s++) sim::step(world, track, inputs);
+    };
+    shoot(0);
+    run(10);
+    CHECK(!world.missiles[0].active);
+    CHECK(target.stunTime > 0.0f);
+    CHECK(target.immuneTime > 2.5f);
+    // Second tir pendant l'immunité : il traverse, le vaisseau ne perd rien.
+    run(60); // l'étourdissement est fini, l'immunité dure encore
+    CHECK(target.stunTime == 0.0f && target.immuneTime > 0.5f);
+    const float speed = target.speed;
+    shoot(1);
+    run(10);
+    CHECK(target.stunTime == 0.0f);
+    CHECK(target.speed >= speed * 0.95f);
+    // Une mine sur sa route reste en place pour un autre.
+    world.missiles[2] = {true, sim::MissileKind::Mine, 0, target.dist + 10.0f, target.lateral, 0.0f, 10.0f, 0};
+    run(10);
+    CHECK(world.missiles[2].active);
+    CHECK(target.stunTime == 0.0f);
+    // L'immunité tombe trois secondes après le coup : un nouveau tir touche.
+    run(120);
+    CHECK(target.immuneTime == 0.0f);
+    for (sim::Missile& m : world.missiles) m.active = false;
+    shoot(3);
+    run(10);
+    CHECK(target.stunTime > 0.0f);
+
+    // Les barrières frappent toujours, immunité ou non.
+    sim::Vehicle immune;
+    immune.dist = 100.0f;
+    immune.speed = sim::kCruiseSpeed;
+    immune.immuneTime = sim::kHitImmunity;
+    track.features = {{sim::FeatureType::Barrier, 160.0f, 3.0f, 0.0f, 4.0f}};
+    CHECK(driveTo(track, immune, 170.0f).stunTime > 0.0f);
+}
+
 void testFeatures() {
     sim::Track track = flatTrack();
     sim::Vehicle start;
@@ -1070,6 +1125,7 @@ int main() {
     testAutopilotRuns();
     testWall();
     testFeatures();
+    testImmunity();
     testPace();
     testRanking();
     testCountdownAndFinish();

@@ -13,7 +13,7 @@ namespace sim {
 // simulation, de la génération des pistes ou du score change l'issue d'une
 // course. Le classement en ligne tient un tableau par version : un score n'est
 // comparé qu'à ceux faits sous les mêmes règles.
-constexpr int kRulesVersion = 1;
+constexpr int kRulesVersion = 2; // 2 : immunité aux armes après un coup
 
 // Adversaire numéro `index` d'un joueur au vaisseau `playerShip` : son
 // vaisseau et sa personnalité. personality vaut 0 pour des personnalités

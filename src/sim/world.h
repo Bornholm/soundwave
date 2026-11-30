@@ -43,6 +43,10 @@ constexpr float kStartEarly = 1.0f;   // début de la zone « trop tôt »
 constexpr float kStartTurbo = 1.5f;   // secondes de turbo gagnées
 constexpr float kTurboSpeed = 1.22f;   // vitesse en turbo, rapportée à la croisière
 constexpr float kShieldTime = 9.0f;    // secondes, ou jusqu'au premier choc
+// Après un coup d'arme encaissé, les armes ne touchent plus le vaisseau
+// pendant ce temps, compté depuis le coup : pas d'acharnement sur un pilote
+// déjà à terre. Les barrières, elles, frappent toujours.
+constexpr float kHitImmunity = 3.0f;
 constexpr float kMineLife = 30.0f;     // secondes
 constexpr float kPulseRange = 75.0f;   // portée de l'onde le long de la piste, en mètres
 constexpr float kPulseWidth = 16.0f;   // et en travers
@@ -97,6 +101,7 @@ struct Vehicle {
     float shieldTime = 0.0f; // secondes de bouclier restantes
     float turboTime = 0.0f;  // secondes de turbo restantes
     float stunTime = 0.0f;   // secondes restantes sans contrôle après un choc
+    float immuneTime = 0.0f; // secondes restantes d'immunité aux armes après un coup
     float airTime = 0.0f;    // secondes de saut restantes
     Item item = Item::None;  // bonus porté
     bool useHeld = false;    // état précédent de la commande, pour détecter l'appui

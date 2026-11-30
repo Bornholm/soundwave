@@ -47,7 +47,7 @@ Des boîtes à bonus, de grands losanges jaunes surmontés d'un faisceau, donnen
 
 Chaque bonus a son effet lumineux et son bruit : halo sur les tirs, mines qui clignotent, onde de choc qui enfle, explosion sur un vaisseau touché. Un voile de couleur passe sur l'écran quand on ramasse un bonus ou qu'on encaisse un choc.
 
-Un vaisseau touché perd une bonne part de sa vitesse et le contrôle pendant près d'une seconde. Les derniers reçoivent plus souvent des tirs et des turbos, les premiers des mines et des boucliers. Le tout dernier a une chance sur cinq de tirer une comète, de quoi rebattre les cartes.
+Un vaisseau touché perd une bonne part de sa vitesse et le contrôle pendant près d'une seconde. Il clignote ensuite : pendant trois secondes, comptées depuis le coup, les armes ne le touchent plus. Un tir le traverse et file vers le suivant, une mine reste en place, une onde ou une comète passe sans effet. Les barrières, elles, frappent toujours. Pas d'acharnement sur un pilote déjà à terre. Les derniers reçoivent plus souvent des tirs et des turbos, les premiers des mines et des boucliers. Le tout dernier a une chance sur cinq de tirer une comète, de quoi rebattre les cartes.
 
 ## Vrille
 

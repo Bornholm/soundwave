@@ -34,6 +34,16 @@ bool hit(Vehicle& v, float loss, float stun) {
     return true;
 }
 
+// Coup d'arme : tir, comète, mine ou onde. Sans effet pendant l'immunité qui
+// suit un coup encaissé ; un coup encaissé l'ouvre. Renvoie vrai si le
+// vaisseau a vraiment été touché.
+bool weaponHit(Vehicle& v) {
+    if (v.immuneTime > 0.0f) return false;
+    if (!hit(v, kHitLoss, kStunDuration)) return false;
+    v.immuneTime = kHitImmunity;
+    return true;
+}
+
 // Effet des éléments de piste sur un vaisseau qui vient d'avancer de `before`
 // à v.dist.
 void applyFeatures(Vehicle& v, const Track& track, float before) {
@@ -78,6 +88,7 @@ void stepVehicleDt(Vehicle& v, const Input& in, const Track& track, const Clock&
     v.rollHeld = rollIn != 0;
     bool stunned = v.stunTime > 0.0f;
     v.stunTime = std::max(0.0f, v.stunTime - dt);
+    v.immuneTime = std::max(0.0f, v.immuneTime - dt);
     if (stunned) steer *= 0.3f;
     v.airTime = std::max(0.0f, v.airTime - dt);
     if (v.airTime > 0.0f) steer *= 0.45f; // en l'air, on corrige à peine
@@ -218,7 +229,7 @@ void useItems(World& world, int index, const Input& in) {
             Vehicle& other = world.vehicles[i];
             if (i == index || other.finished) continue;
             if (std::abs(other.dist - v.dist) > kPulseRange || std::abs(other.lateral - v.lateral) > kPulseWidth) continue;
-            hit(other, kHitLoss, kStunDuration);
+            weaponHit(other);
         }
         break;
     case Item::Turbo: v.turboTime = kTurboTime; break;
@@ -274,6 +285,9 @@ void stepMissiles(World& world, const Track& track, float dt) {
             Vehicle& v = world.vehicles[i];
             // En plein saut on passe au-dessus d'une mine.
             if (m.kind == MissileKind::Mine && v.airTime > 0.0f) continue;
+            // Immunité : un tir traverse le vaisseau et file vers le suivant,
+            // une mine reste en place pour un autre.
+            const bool immune = v.immuneTime > 0.0f;
             if (m.kind == MissileKind::Comet) {
                 // Elle va plus vite qu'un pas ne couvre : on teste le dépassement.
                 if (v.dist <= before - 6.5f || v.dist > m.dist + 6.5f) continue;
@@ -281,15 +295,16 @@ void stepMissiles(World& world, const Track& track, float dt) {
                 // Chacun n'est frappé qu'une fois, bouclier ou non.
                 if (m.struck & (1u << i)) continue;
                 m.struck = static_cast<uint8_t>(m.struck | (1u << i));
-                hit(v, kHitLoss, kStunDuration);
+                weaponHit(v);
                 continue;
             }
             if (std::abs(v.dist - m.dist) > 6.5f || std::abs(v.lateral - m.lateral) > 3.8f)
                 continue;
             // En vrille, le tir passe au travers et file vers le suivant.
             if (m.kind == MissileKind::Shot && v.rollTime > 0.0f) continue;
+            if (immune) continue;
             m.active = false;
-            hit(v, kHitLoss, kStunDuration);
+            weaponHit(v);
             break;
         }
     }

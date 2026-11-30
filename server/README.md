@@ -49,7 +49,7 @@ Les requêtes du joueur portent `Authorization: Bearer <jeton de session>`. Les 
 | `POST /v1/songs/match` | `{fingerprint, duration}` : partition de référence d'un morceau perso, reconnu par son empreinte acoustique, `{hash, title, duration}` ou 404. Joueurs connectés seulement |
 | `PUT /v1/songs/{hash}/partition` | `{partition, fingerprint, title}` : enregistre un morceau perso, partition contrôlée par le vérificateur. 409 `reference_exists` avec la `reference` si l'empreinte désigne un morceau déjà connu |
 | `POST /v1/runs` | le journal d'une course, en binaire ; en-têtes facultatifs `X-Soundwave-Platform` et `X-Soundwave-Version`. Réponse : `{result, best, position}` ; 409 `unknown_song` si la partition manque ; 422 `unranked` hors configuration standard (trois adversaires aux personnalités variées, départ arrêté), 422 `rejected` si le vérificateur refuse le journal |
-| `GET /v1/boards/{hash}` | un classement : `rules`, `difficulty` (2 par défaut), `ship` (-1 : tous), `country` ou `continent`, `limit`, `offset`. Réponse : `{entries, me, total}`, `me` étant la place du joueur connecté où qu'elle soit. 240 demandes par minute et par adresse |
+| `GET /v1/boards/{hash}` | un classement : `rules` (par défaut les règles actuelles, `CurrentRules` dans `internal/api`), `difficulty` (2 par défaut), `ship` (-1 : tous), `country` ou `continent`, `limit`, `offset`. Réponse : `{entries, me, total}`, `me` étant la place du joueur connecté où qu'elle soit. 240 demandes par minute et par adresse |
 | `DELETE /v1/admin/runs/{id}` | administration : retire une course |
 | `PATCH /v1/admin/songs/{hash}` | administration : `{title}`, renomme un morceau perso |
 | `DELETE /v1/admin/songs/{hash}` | administration : retire un morceau perso et ses courses |

@@ -173,7 +173,7 @@ func TestLeaderboard(t *testing.T) {
 	}
 	for query, want := range map[string]int{
 		"": 1, "continent=EU": 1, "continent=AS": 0, "country=FR": 1, "country=BE": 0,
-		"ship=2": 1, "ship=0": 0, "difficulty=1": 0, "rules=2": 0,
+		"ship=2": 1, "ship=0": 0, "difficulty=1": 0, "rules=1": 0, "rules=2": 1,
 	} {
 		var got board
 		if code := b.do("GET", "/v1/boards/"+neon+"?"+query, nil, &got); code != 200 || len(got.Entries) != want || got.Total != want {

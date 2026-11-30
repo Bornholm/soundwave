@@ -2,6 +2,7 @@
 
 #include "core/json.h"
 #include "core/log.h"
+#include "sim/replay.h"
 #include "sim/sha256.h"
 
 #include <SDL3/SDL.h>
@@ -323,7 +324,8 @@ void Online::requestBoard(const BoardQuery& query) {
     board_.query = query;
     board_.loading = true;
     const int serial = ++boardSerial_;
-    std::string path = "/v1/boards/" + query.song + "?difficulty=" + std::to_string(query.difficulty) +
+    // Le classement des règles de cette version du jeu.
+    std::string path = "/v1/boards/" + query.song + "?rules=" + std::to_string(sim::kRulesVersion) + "&difficulty=" + std::to_string(query.difficulty) +
                        "&ship=" + std::to_string(query.ship) + "&offset=" + std::to_string(query.offset) + "&limit=10";
     if (!query.country.empty()) path += "&country=" + urlEncode(query.country);
     else if (!query.continent.empty()) path += "&continent=" + urlEncode(query.continent);

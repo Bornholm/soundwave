@@ -11,7 +11,7 @@ namespace net {
 
 namespace {
 
-const uint32_t kMagic = 0x42474141u; // "AAGB" : commandes répétées et tampon de l'hôte
+const uint32_t kMagic = 0x43474141u; // "AAGC" : immunité aux armes après un coup
 constexpr double kTimeout = 5.0;      // secondes sans nouvelles avant de couper
 
 enum Type : uint8_t {
@@ -89,7 +89,7 @@ struct InputPacket {
 };
 struct WireVehicle {
     float dist, lateral, lateralVel, speed, roll, finishTime, shieldTime, turboTime, stunTime, airTime;
-    float rollTime, rollCooldown;
+    float rollTime, rollCooldown, immuneTime;
     uint8_t item;
     uint8_t flags; // bit 0 turbo, 1 frottement, 2 arrivé, 3 bouton tenu, 4 boîte franchie, 5 et 6 départ turbo, 7 vrille tenue
     int8_t rollDir;
@@ -497,6 +497,7 @@ void Net::hostSendSnapshot(const sim::Session& session) {
         o.airTime = v.airTime;
         o.rollTime = v.rollTime;
         o.rollCooldown = v.rollCooldown;
+        o.immuneTime = v.immuneTime;
         o.rollDir = v.rollDir;
         o.item = static_cast<uint8_t>(v.item);
         o.flags = static_cast<uint8_t>((v.boosting ? 1 : 0) | (v.scraping ? 2 : 0) | (v.finished ? 4 : 0) |
@@ -541,6 +542,7 @@ void Net::reconcile(sim::Session& session, const void* data) {
         v.airTime = o.airTime;
         v.rollTime = o.rollTime;
         v.rollCooldown = o.rollCooldown;
+        v.immuneTime = o.immuneTime;
         v.rollDir = static_cast<int8_t>(std::clamp<int>(o.rollDir, -1, 1));
         v.item = o.item < static_cast<uint8_t>(sim::Item::Count) ? static_cast<sim::Item>(o.item) : sim::Item::None;
         v.boosting = o.flags & 1;

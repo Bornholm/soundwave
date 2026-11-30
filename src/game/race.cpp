@@ -448,6 +448,19 @@ void Race::fill(const gfx::FontAtlas& fonts, glm::vec2 screen, gfx::FrameParams&
         // Turbo : un halo chaud enveloppe le vaisseau.
         if (b.boosting) orb(shipPos[i] - f.tangent * 3.0f, 5.5f + 0.8f * std::sin(time * 30.0f), {1.0f, 0.7f, 0.2f}, 2.2f);
 
+        // Immunité aux armes après un coup : le vaisseau clignote, dix fois
+        // par seconde, tant qu'elle dure.
+        const bool blinkOff = b.immuneTime > 0.0f && static_cast<int>(b.immuneTime * 20.0f) % 2 == 1;
+        if (blinkOff) {
+            if (i != localIndex) {
+                NameTag& tag = state.tags[state.tagCount++];
+                tag.worldPos = pos + f.up * 3.4f;
+                tag.name = config.racers[i].name;
+                tag.rank = sim::rankOf(world, i);
+                tag.color = glm::vec4(glm::mix(kSlotColors[i].engine, glm::vec3(1.0f), 0.25f), 1.0f);
+            }
+            continue;
+        }
         gfx::ShipDraw& ship = out.ships[out.shipCount++];
         // Le maillage regarde vers -Z, donc son axe +Z pointe vers l'arrière.
         ship.model = glm::mat4(glm::vec4(right * kShipScale, 0.0f),

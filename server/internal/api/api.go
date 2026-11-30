@@ -30,6 +30,10 @@ import (
 	"github.com/bornholm/soundwave/server/internal/verify"
 )
 
+// CurrentRules suit sim::kRulesVersion du jeu (src/sim/replay.h) : les
+// classements demandés sans « rules » sont ceux des règles actuelles.
+const CurrentRules = 2
+
 const (
 	sessionLifetime = 180 * 24 * time.Hour
 	maxJournal      = 512 << 10
@@ -729,7 +733,7 @@ func (s *Server) getBoard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := r.URL.Query()
-	q := store.BoardQuery{SongHash: hash, Rules: atoi(v.Get("rules"), 1), Difficulty: atoi(v.Get("difficulty"), 2),
+	q := store.BoardQuery{SongHash: hash, Rules: atoi(v.Get("rules"), CurrentRules), Difficulty: atoi(v.Get("difficulty"), 2),
 		Ship: atoi(v.Get("ship"), -1), Limit: min(max(atoi(v.Get("limit"), 50), 1), maxBoardPage), Offset: max(atoi(v.Get("offset"), 0), 0)}
 	if c := strings.ToUpper(v.Get("country")); c != "" {
 		if geo.Continent(c) == "" {
