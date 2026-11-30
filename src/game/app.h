@@ -116,6 +116,7 @@ struct App {
     // prochaine réponse.
     int boardPage = 0;
     bool boardFindMe = true;
+    double boardSentAt = 0.0; // pour redemander un classement en échec
     // Morceau du classement ; empreinte vide : celui choisi dans le jeu.
     SongEntry boardPick;
     // Écran de choix du morceau : onglet (livrés, les miens, tous), page,

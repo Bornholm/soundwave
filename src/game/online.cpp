@@ -360,7 +360,9 @@ void Online::requestStats(const std::vector<std::string>& hashes) {
         bool ok = false;
         const core::Json j = core::Json::parse(res.text(), &ok);
         if (!res.ok() || !ok) {
-            statsFailed_ = true;
+            // Seul un échec passager vaut une nouvelle tentative : réseau,
+            // trop de demandes, panne du serveur. Un refus ne changerait pas.
+            statsFailed_ = res.status == 0 || res.status == 429 || res.status >= 500;
             return;
         }
         const core::Json& stats = j["stats"];

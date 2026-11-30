@@ -584,9 +584,13 @@ void App::drawBoard() {
         if (!b.failed && b.hasMe) boardPage = (b.me.position - 1) / 10;
     }
     q.offset = boardPage * 10;
-    if (!boardRequested || !(q == boardQuery)) {
+    // Un classement en échec (réseau, trop de demandes) est redemandé toutes
+    // les cinq secondes.
+    const bool retry = b.failed && now - boardSentAt > 5.0;
+    if (!boardRequested || !(q == boardQuery) || retry) {
         boardQuery = q;
         boardRequested = true;
+        boardSentAt = now;
         online.requestBoard(q);
     }
 

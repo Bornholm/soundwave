@@ -133,7 +133,7 @@ inline std::vector<uint32_t> broadcastAddresses() {
         if (!(i->ifa_flags & IFF_UP) || (i->ifa_flags & IFF_LOOPBACK) || !(i->ifa_flags & IFF_BROADCAST)) continue;
         const uint32_t ip = reinterpret_cast<sockaddr_in*>(i->ifa_addr)->sin_addr.s_addr;
         const uint32_t mask = reinterpret_cast<sockaddr_in*>(i->ifa_netmask)->sin_addr.s_addr;
-        if (mask == 0xFFFFFFFFu) continue;
+        if (ntohl(mask) >= 0xFFFFFFFEu) continue; // liens point à point (/31, /32), comme sous Windows
         out.push_back(ip | ~mask);
     }
     ::freeifaddrs(list);
