@@ -1,0 +1,2 @@
+• Multijoueur bien plus fluide entre téléphones : fini les vaisseaux qui sautent en avant ou en arrière et l'horloge qui saccade. L'hôte absorbe les à-coups du Wi-Fi, et le téléphone garde son Wi-Fi en mode faible latence pendant la partie.
+• Tous les joueurs d'une partie doivent avoir cette version.

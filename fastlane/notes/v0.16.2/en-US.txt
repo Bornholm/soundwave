@@ -1,0 +1,2 @@
+• Much smoother multiplayer between phones: no more ships jumping forward or back, no more stuttering clock. The host absorbs Wi-Fi hiccups, and the phone keeps its Wi-Fi in low-latency mode during the game.
+• Every player in a game needs this version.
