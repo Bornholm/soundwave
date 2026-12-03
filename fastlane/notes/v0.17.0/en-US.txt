@@ -1,0 +1,3 @@
+• After a rocket, mine, wave or comet hit, your ship is immune to weapons for 3 seconds and blinks. No more getting steamrolled.
+• Barriers still hurt during immunity.
+• New rules: the leaderboard starts over and only accepts races from this version. Every player in a multiplayer game needs it.
